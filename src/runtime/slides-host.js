@@ -261,17 +261,13 @@
         '<button type="button" class="slides-host-pv-open" title="Open the audience view in another tab">Open slideshow</button>' +
         "</header>" +
         '<section class="slides-host-pv-current" aria-label="Current slide">' +
-        '<h2 class="slides-host-pv-label">Current</h2><div class="slides-host-pv-stage"></div></section>' +
+        '<div class="slides-host-pv-stage" data-label="Current"></div></section>' +
         '<section class="slides-host-pv-prev" aria-label="Previous slide">' +
-        '<h2 class="slides-host-pv-label">Previous</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to previous slide"></button></section>' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Previous" aria-label="Go to previous slide"></button></section>' +
         '<section class="slides-host-pv-next" aria-label="Next slide">' +
-        '<h2 class="slides-host-pv-label">Next</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to next slide"></button></section>' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Next" aria-label="Go to next slide"></button></section>' +
         '<section class="slides-host-pv-notes" aria-label="Speaker notes">' +
-        '<h2 class="slides-host-pv-label">Notes</h2><div class="slides-host-pv-notes-body"></div></section>' +
-        '<nav class="slides-host-pv-controls" aria-label="Slide controls">' +
-        '<button type="button" data-pv-prev>← Previous</button>' +
-        '<button type="button" data-pv-next>Next →</button>' +
-        "</nav>";
+        '<h2 class="slides-host-pv-label">Notes</h2><div class="slides-host-pv-notes-body"></div></section>';
 
       el.querySelector(".slides-host-pv-title").textContent = document.title || "Presenter view";
       document.title = `Presenter · ${document.title || "Slides"}`;
@@ -285,12 +281,13 @@
       const thumbs = slides.map(() => null);
       const thumbFor = (n) => (thumbs[n] = thumbs[n] || makeThumb(slides[n]));
 
-      /** Fits a 16:10 preview inside its stage. */
+      /** Fits a preview (and its label, which sits right on top of it) inside its stage. */
       function fit(stage) {
         const thumb = stage.querySelector(".slides-host-thumb");
         if (!thumb) return;
+        const label = stage.querySelector(".slides-host-pv-label");
         const w = stage.clientWidth;
-        const h = stage.clientHeight;
+        const h = stage.clientHeight - (label ? label.offsetHeight + 6 : 0);
         const scale = Math.min(w / PREVIEW_W, h / PREVIEW_H);
         thumb.style.width = `${Math.floor(PREVIEW_W * scale)}px`;
         thumb.style.height = `${Math.floor(PREVIEW_H * scale)}px`;
@@ -299,18 +296,25 @@
       const fitAll = () => Object.values(stages).forEach(fit);
 
       function place(stage, n, emptyText) {
-        stage.replaceChildren();
+        // The label goes in the same box as the preview, so it lines up with the preview's top-left corner.
+        const frame = document.createElement("span");
+        frame.className = "slides-host-pv-frame";
+        const label = document.createElement("span");
+        label.className = "slides-host-pv-label";
+        label.textContent = stage.dataset.label;
+        frame.appendChild(label);
         const has = n >= 0 && n < slides.length;
         if (stage.tagName === "BUTTON") stage.disabled = !has;
         if (has) {
           // Each copy can live in only one place; the same slide never shows twice at once.
-          stage.appendChild(thumbFor(n));
+          frame.appendChild(thumbFor(n));
         } else {
-          const empty = document.createElement("p");
+          const empty = document.createElement("span");
           empty.className = "slides-host-pv-empty";
           empty.textContent = emptyText;
-          stage.appendChild(empty);
+          frame.appendChild(empty);
         }
+        stage.replaceChildren(frame);
         fit(stage);
       }
 
@@ -346,8 +350,6 @@
         tick();
       });
 
-      el.querySelector("[data-pv-prev]").addEventListener("click", () => show(index - 1));
-      el.querySelector("[data-pv-next]").addEventListener("click", () => show(index + 1));
       stages.next.addEventListener("click", () => show(index + 1));
       stages.prev.addEventListener("click", () => show(index - 1));
       el.querySelector(".slides-host-pv-all").addEventListener("click", (e) => openPicker(e.currentTarget));
