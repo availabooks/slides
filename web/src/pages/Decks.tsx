@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { MeContext } from '../App';
+import { MeContext, NoSlidesNotice, signInHref } from '../App';
 
 type Deck = {
   id: string;
@@ -27,8 +27,8 @@ export default function Decks() {
   };
 
   useEffect(() => {
-    if (me?.authenticated) void load();
-  }, [me?.authenticated]);
+    if (me?.authenticated && me.canPublish !== false) void load();
+  }, [me?.authenticated, me?.canPublish]);
 
   const unpublish = async (id: string) => {
     if (!confirm('Unpublish this deck? This deletes the files.')) return;
@@ -47,7 +47,18 @@ export default function Decks() {
     return (
       <section className="stack gap-l">
         <h1 className="h1">My decks</h1>
-        <div className="muted">Sign in to see your deck library.</div>
+        <div className="muted">
+          <a href={signInHref(me)}>Sign in with your Availabooks account</a> to see your deck library.
+        </div>
+      </section>
+    );
+  }
+
+  if (me.canPublish === false) {
+    return (
+      <section className="stack gap-l">
+        <h1 className="h1">My decks</h1>
+        <NoSlidesNotice me={me} />
       </section>
     );
   }
@@ -144,15 +155,45 @@ function DeckRow({
           {error && <div className="error">{error}</div>}
         </form>
       </div>
-      <button
-        className="btn btn-ghost"
-        onClick={() => onUnpublish(deck.id)}
-        type="button"
-      >
-        Unpublish
-      </button>
+      <div className="deck-actions">
+        <button
+          className="btn"
+          onClick={() => present(deck.url)}
+          type="button"
+          title="Opens presenter view in a new tab and the slideshow in this one"
+        >
+          Present
+        </button>
+        <button
+          className="btn btn-ghost"
+          onClick={() => onUnpublish(deck.id)}
+          type="button"
+        >
+          Unpublish
+        </button>
+      </div>
     </>
   );
+}
+
+/**
+ * Starts a talk: presenter view opens in a new tab, and this tab becomes the slideshow (drag it to the
+ * projector). Browsers allow only one new tab per click, so this tab is reused for the second view.
+ * The two stay on the same slide.
+ */
+function present(deckUrl: string) {
+  const deck = new URL(deckUrl, location.origin);
+  const presenter = new URL(deck);
+  presenter.search = '?presenter=1';
+  presenter.hash = '#1';
+  const win = window.open(presenter.href, `slides-host-presenter:${deck.pathname}`);
+  if (win) {
+    deck.hash = '#1';
+    window.location.assign(deck.href);
+  } else {
+    // New tabs blocked: show presenter view here; its "Open slideshow" button opens the audience tab.
+    window.location.assign(presenter.href);
+  }
 }
 
 function parseError(text: string): string {

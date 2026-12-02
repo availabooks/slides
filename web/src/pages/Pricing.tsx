@@ -1,129 +1,74 @@
-import React from 'react';
+import React, { useContext } from 'react';
 import { Link } from 'react-router-dom';
+import { getAccountHref, MeContext } from '../App';
 
-const rows: Array<{ feature: string; guest: string; account: string }> = [
-  {
-    feature: 'Paste HTML, upload files, or a zip',
-    guest: 'Yes',
-    account: 'Yes'
-  },
-  {
-    feature: 'Permanent public link',
-    guest: '/d/YhtLgrE4gitf/',
-    account: '/d/YhtLgrE4gitf/ or /d/welcome/'
-  },
-  {
-    feature: 'Custom URL name',
-    guest: 'No',
-    account: 'Yes — choose a name like welcome'
-  },
-  {
-    feature: 'Your decks list',
-    guest: 'No',
-    account: 'Yes'
-  },
-  {
-    feature: 'Unpublish a deck',
-    guest: 'No',
-    account: 'Yes, owner only'
-  },
-  {
-    feature: 'Links expire',
-    guest: 'Never',
-    account: 'Never'
-  },
-  {
-    feature: 'Price',
-    guest: 'Free',
-    account: 'Free'
-  },
-  {
-    feature: 'Promotional emails',
-    guest: 'None',
-    account: 'Yes — products and related services (we don’t sell your data)'
-  }
+const SLIDES_FEATURES = [
+  'Publish HTML decks: paste, upload files, or a zip',
+  'Bring in PowerPoint and Google Slides decks, speaker notes included',
+  'Permanent public links, or a custom name like /d/your-talk/',
+  'Presenter view: your notes, the next and previous slides, and a timer, in sync with the audience tab',
+  'A "Follow along on your phone" QR code on the first slide',
+  'My decks: rename and unpublish',
+  'An agent skill and CLI, so AI assistants can publish for you'
+];
+
+const ACCOUNT_FEATURES = [
+  'Notes and highlights in every book, and saved books on every device',
+  'Courses, as a student or an instructor',
+  'Share note sets with people or a course',
+  'The AvailaBooks voice tutor in chapter practice',
+  'AvailaBooks keeps your notes and courses. No Google account needed'
 ];
 
 export default function Pricing() {
+  const { me } = useContext(MeContext);
+  const benefits = me?.benefitsUrl || 'https://app.availabooks.com/benefits';
   return (
     <section className="stack gap-l">
       <h1 className="h1">Pricing</h1>
-      <p className="muted lead">
-        Hosting is free either way. An account is optional — it unlocks a library,
-        unpublish, and custom URLs.
+      <p className="muted lead pricing-lead">
+        Slides comes with an <strong>AvailaBooks account</strong>, for students and
+        instructors alike. One price gets you Slides and everything else the account
+        includes. Anyone can view a published deck, no account needed.
       </p>
       <div className="pricing-grid">
-        <article className="card pricing-card">
-          <h2 className="h2">Guest</h2>
-          <p className="muted">No sign-in. Upload and share.</p>
+        <article className="card pricing-card pricing-card-featured stack gap-m">
+          <h2 className="h2">AvailaBooks account</h2>
+          <p className="pricing-price">
+            $5 <span>per year</span>
+          </p>
+          <h3 className="pricing-section-title">Slides</h3>
           <ul className="list">
-            <li>Paste, files, or zip</li>
-            <li>Random permanent URL</li>
-            <li>No library or unpublish</li>
+            {SLIDES_FEATURES.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
           </ul>
-          <Link to="/upload" className="btn btn-secondary">
-            Upload as guest
-          </Link>
-        </article>
-        <article className="card pricing-card pricing-card-featured">
-          <h2 className="h2">Account</h2>
-          <p className="muted">Same host, with control over your decks.</p>
+          <h3 className="pricing-section-title">Also included</h3>
           <ul className="list">
-            <li>Everything guests get</li>
-            <li>Custom names like /d/welcome/</li>
-            <li>My decks list and unpublish</li>
-            <li>Promotional emails about our products</li>
+            {ACCOUNT_FEATURES.map((f) => (
+              <li key={f}>{f}</li>
+            ))}
           </ul>
-          <Link to="/sign-in" className="btn">
-            Create a free account
-          </Link>
-          <p className="muted small pricing-email-note">
-            By creating an account, you agree we may email you promotional content
-            about Availabooks products and related services. We do not sell your
-            email or personal data to third parties.
+          <div className="pricing-actions">
+            {me?.canPublish ? (
+              <Link to="/upload" className="btn">
+                Upload a deck
+              </Link>
+            ) : (
+              <a href={getAccountHref(me)} className="btn">
+                {me?.authenticated ? 'Upgrade to an AvailaBooks account' : 'Get an AvailaBooks account'}
+              </a>
+            )}
+            {!me?.authenticated && me?.loginUrl ? (
+              <a href={me.loginUrl} className="btn btn-secondary">
+                I already have one
+              </a>
+            ) : null}
+          </div>
+          <p className="muted small">
+            <a href={benefits}>Everything an AvailaBooks account includes</a>
           </p>
         </article>
-      </div>
-      <div className="card">
-        <h2 className="h2">Email when you sign up</h2>
-        <p className="muted lead">
-          Signing up is free, and it means we will use the email address you
-          provide to send promotional emails about our products and related
-          services.
-        </p>
-        <ul className="list">
-          <li>
-            <strong>We will</strong> email you promotional content about
-            Availabooks products and related services.
-          </li>
-          <li>
-            <strong>We will not</strong> sell your email or personal data to
-            third parties.
-          </li>
-        </ul>
-      </div>
-      <div className="card">
-        <h2 className="h2">Compare</h2>
-        <div className="compare-wrap">
-          <table className="compare">
-            <thead>
-              <tr>
-                <th>Feature</th>
-                <th>Guest</th>
-                <th>Account</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={row.feature}>
-                  <td>{row.feature}</td>
-                  <td>{row.guest}</td>
-                  <td>{row.account}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
       </div>
     </section>
   );

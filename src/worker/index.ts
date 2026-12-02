@@ -1,39 +1,15 @@
 /* eslint-disable no-console */
 import { unzipSync } from 'fflate';
 import { lookup as lookupMime } from 'mime-types';
+import qrcode from 'qrcode-generator';
+import { type Account, type AuthEnv, benefitsUrl, checkAccount, isSameOrigin, loginUrl, signOut } from './auth';
+import { errorPage, notFoundPage } from './pages';
 
-type EmailAddress = { email: string; name?: string };
-
-type SendEmailBinding = {
-  send(message: {
-    to: string;
-    from: string | EmailAddress;
-    subject: string;
-    html?: string;
-    text?: string;
-  }): Promise<{ messageId: string }>;
-};
-
-export interface Env {
+export interface Env extends AuthEnv {
   DECKS: R2Bucket;
   ASSETS: Fetcher;
-  EMAIL?: SendEmailBinding;
-  WORKOS_API_KEY?: string;
-  WORKOS_CLIENT_ID?: string;
-  SESSION_SECRET?: string;
-  EMAIL_FROM?: string;
-  EMAIL_LOGO_URL?: string;
 }
 
-type Session = {
-  userId: string;
-  email: string;
-  iat: number;
-  exp: number;
-};
-
-const SESSION_COOKIE = 'ai_slides_session';
-const SESSION_DAYS = 30;
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024; // ~10MB
 const SLUG_PATTERN = /^[a-z][a-z0-9-]{1,31}$/;
 const RESERVED_SLUGS = new Set(['api', 'd', 'upload', 'sign-in', 'decks', 'pricing', 'assets', 'www']);
@@ -60,22 +36,6 @@ function contentTypeForAgentDoc(pathname: string): string | null {
   return null;
 }
 
-const AGENT_CORS: Record<string, string> = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Accept, Authorization',
-  'Access-Control-Max-Age': '86400'
-};
-
-function isAgentCorsPath(pathname: string): boolean {
-  return (
-    pathname === '/api/upload' ||
-    pathname === '/api/auth/magic/start' ||
-    pathname === '/api/auth/magic/verify' ||
-    pathname === '/api/me' ||
-    /^\/api\/decks\/[^/]+$/.test(pathname)
-  );
-}
 
 type DeckMeta = {
   id: string;
@@ -84,23 +44,42 @@ type DeckMeta = {
   title: string | null;
   entry: string;
   slug: string | null;
+  /** "fixed": imported from PowerPoint or Google Slides, keeps its shape (letterboxed) on every screen. */
+  layout?: 'fixed' | null;
 };
 
+/** The site's own pages (the SPA's routes). Any other address that isn't a file gets the "can't be found" page. */
+const SPA_ROUTES = new Set(['/', '/upload', '/decks', '/pricing']);
+
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     // Worker-first: handle API and dynamic deck serving; otherwise fall back to assets.
     if (url.pathname.startsWith('/api/')) {
       return handleApi(request, env);
     }
-    if (url.pathname === '/' || url.pathname.startsWith('/d/')) {
-      const deckResp = await maybeServeDeck(request, env);
-      if (deckResp) return deckResp;
+    try {
+      // Sign-in happens at the Availabooks app; come back to the deck library afterward.
+      if (url.pathname === '/sign-in' || url.pathname === '/sign-in/') {
+        return Response.redirect(loginUrl(env, `${url.origin}/decks`), 302);
+      }
+      if (url.pathname === '/' || url.pathname.startsWith('/d/')) {
+        const deckResp = await maybeServeDeck(request, env);
+        if (deckResp) return deckResp;
+      }
+      const agentDoc = await maybeServeAgentDoc(request, env);
+      if (agentDoc) return agentDoc;
+      // Static files, and the SPA shell for its own routes. Assets answer any other address with the SPA
+      // shell too (single-page-application fallback), which would be a blank page: send a real 404 instead.
+      const asset = await env.ASSETS.fetch(request);
+      const route = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+      const isShell = (asset.headers.get('content-type') || '').includes('text/html');
+      if (isShell && !SPA_ROUTES.has(route)) return notFoundPage(request);
+      return asset;
+    } catch (err) {
+      console.error('Page error', err);
+      return errorPage(request);
     }
-    const agentDoc = await maybeServeAgentDoc(request, env);
-    if (agentDoc) return agentDoc;
-    // Fallback to static assets (SPA)
-    return env.ASSETS.fetch(request);
   }
 } satisfies ExportedHandler<Env>;
 
@@ -108,50 +87,163 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   try {
+    // The session cookie is SameSite=None: refuse writes started by other sites before doing anything.
+    if (method !== 'GET' && method !== 'HEAD' && !isSameOrigin(request)) {
+      return json({ error: 'Cross-site request refused' }, 403);
+    }
     if (method === 'GET' && url.pathname === '/api/me') {
-      const sess = await getSessionFromRequest(request, env);
-      return withAgentCors(
-        json({ authenticated: !!sess, user: sess ? { id: sess.userId, email: sess.email } : null })
-      );
+      return await handleMe(request, env);
     }
-    if (isAgentCorsPath(url.pathname) && method === 'OPTIONS') {
-      return withAgentCors(new Response(null, { status: 204 }));
-    }
-    if (url.pathname === '/api/upload') {
-      if (method === 'POST') {
-        return withAgentCors(await handleUpload(request, env));
-      }
-    }
-    if (method === 'POST' && url.pathname === '/api/auth/magic/start') {
-      return withAgentCors(await handleMagicStart(request, env));
-    }
-    if (method === 'POST' && url.pathname === '/api/auth/magic/verify') {
-      return withAgentCors(await handleMagicVerify(request, env));
+    const qrMatch = url.pathname.match(/^\/api\/qr\/([A-Za-z0-9_-]{2,48})\.svg$/);
+    if ((method === 'GET' || method === 'HEAD') && qrMatch) {
+      return deckQrCode(request, qrMatch[1]);
     }
     if (method === 'POST' && url.pathname === '/api/auth/logout') {
-      return await handleLogout();
+      const setCookies = await signOut(request, env);
+      return withCookies(new Response(null, { status: 204 }), setCookies);
     }
-    if (method === 'GET' && url.pathname === '/api/decks') {
-      return await handleListDecks(request, env);
+
+    const auth = await checkAccount(request, env);
+    if (!auth.ok) {
+      if (auth.reason === 'unavailable') return json({ error: 'Sign-in is unavailable right now. Try again soon.' }, 503);
+      if (auth.reason === 'forbidden') {
+        return withCookies(
+          json({ error: NO_SLIDES_MESSAGE, benefitsUrl: benefitsUrl(env) }, 403),
+          auth.setCookies
+        );
+      }
+      return json(
+        { error: 'Sign in with your Availabooks account', loginUrl: loginUrl(env, `${url.origin}/upload`) },
+        401
+      );
     }
-    const deckMatch = url.pathname.match(/^\/api\/decks\/([^/]+)$/);
-    if (deckMatch) {
-      const id = deckMatch[1];
-      if (method === 'DELETE') return await handleDeleteDeck(request, env, id);
-      if (method === 'PATCH') return withAgentCors(await handlePatchDeck(request, env, id));
-    }
-    return json({ error: 'Not found' }, 404);
+    return withCookies(await accountApi(request, env, url, method, auth.account), auth.setCookies);
   } catch (err: unknown) {
-    const path = new URL(request.url).pathname;
     if (err instanceof HttpError) {
-      const res = json({ error: err.message }, err.status);
-      return isAgentCorsPath(path) ? withAgentCors(res) : res;
+      return json({ error: err.message }, err.status);
     }
     console.error('API error', err);
-    const res = json({ error: 'Internal Server Error' }, 500);
-    return isAgentCorsPath(path) ? withAgentCors(res) : res;
+    return json({ error: 'Internal Server Error' }, 500);
   }
 }
+
+/** Routes that need a signed-in Availabooks account. */
+async function accountApi(request: Request, env: Env, url: URL, method: string, account: Account): Promise<Response> {
+  if (method === 'POST' && url.pathname === '/api/upload') {
+    return await handleUpload(request, env, account);
+  }
+  if (method === 'GET' && url.pathname === '/api/decks') {
+    return await handleListDecks(request, env, account);
+  }
+  const google = url.pathname.match(GOOGLE_EXPORT_PATH);
+  if (method === 'GET' && google) {
+    return await googleSlidesExport(google[1], google[2] as 'pdf' | 'pptx');
+  }
+  const deckMatch = url.pathname.match(/^\/api\/decks\/([^/]+)$/);
+  if (deckMatch) {
+    const id = deckMatch[1];
+    if (method === 'DELETE') return await handleDeleteDeck(env, account, id);
+    if (method === 'PATCH') return await handlePatchDeck(request, env, account, id);
+  }
+  return json({ error: 'Not found' }, 404);
+}
+
+const NO_SLIDES_MESSAGE =
+  'Slides comes with an AvailaBooks account ($5 a year), for students and instructors. This account does not include it.';
+
+/** `/api/import/google/<presentation id>.pdf|.pptx`: only ids, never URLs, so it can't fetch anything else. */
+const GOOGLE_EXPORT_PATH = /^\/api\/import\/google\/([A-Za-z0-9_-]{20,128})\.(pdf|pptx)$/;
+const GOOGLE_EXPORT_MAX_BYTES = 60 * 1024 * 1024;
+const GOOGLE_EXPORT_TYPES = {
+  pdf: 'application/pdf',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+} as const;
+
+/**
+ * A Google Slides deck's PDF (the slides) or .pptx (for its speaker notes), fetched for the importer, which
+ * can't download from Google itself. Works for decks shared as "Anyone with the link"; Google answers anything
+ * else with a sign-in page, which becomes a 403 that says how to share it.
+ */
+async function googleSlidesExport(id: string, format: 'pdf' | 'pptx'): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`https://docs.google.com/presentation/d/${id}/export/${format}`, { redirect: 'follow' });
+  } catch {
+    return json({ error: "Couldn't reach Google Slides. Try again in a moment." }, 502);
+  }
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.status === 404) {
+    return json({ error: "That Google Slides deck wasn't found. Check the link." }, 404);
+  }
+  if (!res.ok || type.includes('text/html')) {
+    return json(
+      {
+        error:
+          "That Google Slides deck isn't shared. In Google Slides choose Share, set General access to \"Anyone with the link\", then try again. Or use File → Download → PDF and upload the PDF."
+      },
+      403
+    );
+  }
+  const length = Number(res.headers.get('content-length') || 0);
+  if (length > GOOGLE_EXPORT_MAX_BYTES) {
+    return json({ error: 'That deck is too large to import.' }, 413);
+  }
+  const body = await res.arrayBuffer();
+  if (body.byteLength > GOOGLE_EXPORT_MAX_BYTES) {
+    return json({ error: 'That deck is too large to import.' }, 413);
+  }
+  return new Response(body, {
+    headers: { 'Content-Type': GOOGLE_EXPORT_TYPES[format], 'Cache-Control': 'private, no-store' }
+  });
+}
+
+/**
+ * Who is signed in, whether they can publish (`canPublish`: the account has use-slides), and where to sign in
+ * or read what an account includes (the CLI also reads `appOrigin` from here).
+ */
+async function handleMe(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  const auth = await checkAccount(request, env);
+  const signedIn = auth.ok || auth.reason === 'forbidden';
+  const body = {
+    authenticated: signedIn,
+    canPublish: auth.ok,
+    user: auth.ok || auth.reason === 'forbidden' ? auth.account : null,
+    loginUrl: loginUrl(env, `${url.origin}/decks`),
+    benefitsUrl: benefitsUrl(env),
+    appOrigin: env.APP_ORIGIN,
+    ...(!auth.ok && auth.reason === 'unavailable' ? { error: 'Sign-in is unavailable right now' } : {})
+  };
+  return withCookies(json(body), auth.ok || auth.reason === 'forbidden' ? auth.setCookies : []);
+}
+
+/**
+ * A QR code (SVG) for one of this site's own deck links, `<origin>/d/<name>/`. The deck runtime shows it
+ * on the first slide ("Follow along on your phone"). Only deck links on this host, so it can't be used
+ * to make QR codes for arbitrary URLs.
+ */
+function deckQrCode(request: Request, name: string): Response {
+  const qr = qrcode(0, 'M');
+  qr.addData(deckUrlFor(request, name), 'Byte');
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  return new Response(svg, {
+    headers: { 'Content-Type': 'image/svg+xml; charset=UTF-8', 'Cache-Control': 'public, max-age=86400' }
+  });
+}
+
+/** The absolute public link to a deck on this host (also on local dev, so phones can scan it). */
+function deckUrlFor(request: Request, name: string): string {
+  return `${new URL(request.url).origin}/d/${name}/`;
+}
+
+function withCookies(response: Response, setCookies: string[]): Response {
+  if (!setCookies.length) return response;
+  const headers = new Headers(response.headers);
+  for (const c of setCookies) headers.append('set-cookie', c);
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 
 async function maybeServeDeck(request: Request, env: Env): Promise<Response | null> {
   const url = new URL(request.url);
@@ -165,16 +257,16 @@ async function maybeServeDeck(request: Request, env: Env): Promise<Response | nu
     rest = 'index.html';
   }
   if (rest === '_meta.json' || rest.includes('..')) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const storageId = await resolveDeckStorageId(env, name);
   if (!storageId) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const key = `d/${storageId}/${rest}`;
   const obj = await env.DECKS.get(key);
   if (!obj) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const ct = (obj.httpMetadata && (obj.httpMetadata as any).contentType) || contentTypeFor(rest);
   const headers = new Headers();
@@ -206,7 +298,9 @@ const SLIDES_HOST_CRITICAL_CSS =
   '.slides-host-hint{position:fixed;bottom:max(1.35rem,env(safe-area-inset-bottom));left:max(1.1rem,env(safe-area-inset-left));z-index:39;margin:0;font:.78rem/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(100,116,139,.95);pointer-events:none}' +
   '.slides-host-num{position:fixed;bottom:max(1.3rem,env(safe-area-inset-bottom));right:max(1.1rem,env(safe-area-inset-right));z-index:41;border:0;background:rgba(248,250,252,.88);font:600 .85rem/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;color:#334155;cursor:pointer;min-height:2.5rem;padding:.4rem .7rem;border-radius:8px}' +
   '.slides-host-picker{position:fixed;inset:0;z-index:50;display:none}' +
-  '.slides-host-picker.open{display:flex}';
+  '.slides-host-picker.open{display:flex}' +
+  'aside.notes,.speaker-notes,[data-speaker-notes]{display:none!important}' +
+  'html.slides-host-presenter-mode .slides-host-root{display:none!important}';
 
 function enhanceDeckHtml(html: string): string {
   if (/\/slides-host\/slides-host\.js/i.test(html)) return html;
@@ -232,15 +326,11 @@ function enhanceDeckHtml(html: string): string {
   return `${html}\n${hostTags}`;
 }
 
-async function handleUpload(request: Request, env: Env): Promise<Response> {
+async function handleUpload(request: Request, env: Env, account: Account): Promise<Response> {
   const form = await request.formData();
   const mode = String(form.get('mode') || '').toLowerCase();
-  const sess = await getSessionFromRequest(request, env);
-  const ownerUserId = sess?.userId ?? null;
+  const ownerUserId = account.id;
   const requestedSlug = String(form.get('slug') || '').trim();
-  if (requestedSlug && !sess) {
-    return json({ error: 'Sign in to choose a custom URL' }, 401);
-  }
   let slug: string | null = null;
   if (requestedSlug) {
     const parsed = parseSlug(requestedSlug);
@@ -361,16 +451,15 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
     createdAt: nowIso,
     title: title ?? null,
     entry: 'index.html',
-    slug
+    slug,
+    layout: String(form.get('layout') || '') === 'fixed' ? 'fixed' : null
   };
   await env.DECKS.put(prefix + '_meta.json', JSON.stringify(meta), {
     httpMetadata: { contentType: 'application/json; charset=UTF-8' }
   });
-  if (ownerUserId) {
-    await env.DECKS.put(`users/${ownerUserId}/decks/${deckId}`, nowIso, {
-      httpMetadata: { contentType: 'text/plain; charset=UTF-8' }
-    });
-  }
+  await env.DECKS.put(`users/${ownerUserId}/decks/${deckId}`, nowIso, {
+    httpMetadata: { contentType: 'text/plain; charset=UTF-8' }
+  });
   if (slug) {
     await env.DECKS.put(`slugs/${slug}`, deckId, {
       httpMetadata: { contentType: 'text/plain; charset=UTF-8' }
@@ -380,10 +469,8 @@ async function handleUpload(request: Request, env: Env): Promise<Response> {
   return json({ id: deckId, slug, url }, 201);
 }
 
-async function handleListDecks(request: Request, env: Env): Promise<Response> {
-  const sess = await getSessionFromRequest(request, env);
-  if (!sess) return json({ error: 'Unauthorized' }, 401);
-  const prefix = `users/${sess.userId}/decks/`;
+async function handleListDecks(request: Request, env: Env, account: Account): Promise<Response> {
+  const prefix = `users/${account.id}/decks/`;
   const listed = await env.DECKS.list({ prefix });
   const deckIds = listed.objects.map((o) => o.key.substring(prefix.length));
   const decks: Array<{
@@ -392,6 +479,7 @@ async function handleListDecks(request: Request, env: Env): Promise<Response> {
     url: string;
     title: string | null;
     createdAt: string;
+    layout: 'fixed' | null;
   }> = [];
   for (const id of deckIds) {
     const meta = await readDeckMeta(env, id);
@@ -401,19 +489,18 @@ async function handleListDecks(request: Request, env: Env): Promise<Response> {
       slug,
       url: shareUrlFor(request, slug || id),
       title: meta?.title ?? null,
-      createdAt: meta?.createdAt ?? ''
+      createdAt: meta?.createdAt ?? '',
+      layout: meta?.layout ?? null
     });
   }
   return json(decks);
 }
 
-async function handleDeleteDeck(request: Request, env: Env, deckId: string): Promise<Response> {
-  const sess = await getSessionFromRequest(request, env);
-  if (!sess) return json({ error: 'Unauthorized' }, 401);
+async function handleDeleteDeck(env: Env, account: Account, deckId: string): Promise<Response> {
   const metaObj = await env.DECKS.get(`d/${deckId}/_meta.json`);
   if (!metaObj) return json({ error: 'Not found' }, 404);
   const meta = JSON.parse(await metaObj.text()) as DeckMeta;
-  if (meta.ownerUserId !== sess.userId) return json({ error: 'Forbidden' }, 403);
+  if (meta.ownerUserId !== account.id) return json({ error: 'Forbidden' }, 403);
   if (meta.slug) {
     await env.DECKS.delete(`slugs/${meta.slug}`);
   }
@@ -431,16 +518,14 @@ async function handleDeleteDeck(request: Request, env: Env, deckId: string): Pro
     cursor = page.cursor;
   }
   // Remove pointer
-  await env.DECKS.delete(`users/${sess.userId}/decks/${deckId}`);
+  await env.DECKS.delete(`users/${account.id}/decks/${deckId}`);
   return new Response(null, { status: 204 });
 }
 
-async function handlePatchDeck(request: Request, env: Env, deckId: string): Promise<Response> {
-  const sess = await getSessionFromRequest(request, env);
-  if (!sess) return json({ error: 'Unauthorized' }, 401);
+async function handlePatchDeck(request: Request, env: Env, account: Account, deckId: string): Promise<Response> {
   const meta = await readDeckMeta(env, deckId);
   if (!meta) return json({ error: 'Not found' }, 404);
-  if (meta.ownerUserId !== sess.userId) return json({ error: 'Forbidden' }, 403);
+  if (meta.ownerUserId !== account.id) return json({ error: 'Forbidden' }, 403);
   const body = (await request.json().catch(() => ({}))) as { slug?: string | null };
   const raw = body.slug;
   let nextSlug: string | null = null;
@@ -473,120 +558,11 @@ async function handlePatchDeck(request: Request, env: Env, deckId: string): Prom
   });
 }
 
-async function handleMagicStart(request: Request, env: Env): Promise<Response> {
-  if (!env.WORKOS_API_KEY) {
-    return json({ error: 'Magic Auth unavailable' }, 503);
-  }
-  if (!env.EMAIL || !env.EMAIL_FROM) {
-    return json({ error: 'Email service unavailable' }, 503);
-  }
-  const { email } = (await request.json().catch(() => ({}))) as { email?: string };
-  if (!email) return json({ error: 'Email required' }, 400);
-  try {
-    // 1) Ask WorkOS to create a Magic Auth code (do NOT send email)
-    const payload = await workosPost(env, '/user_management/magic_auth', {
-      email
-    });
-    if (!payload.ok) {
-      return json({ error: payload.error || 'Failed to create Magic Auth code' }, 502);
-    }
-    const code: string | undefined = payload.data?.code;
-    if (!code) {
-      return json({ error: 'Magic Auth code missing in response' }, 502);
-    }
-    // 2) Send custom email via Cloudflare Email Service
-    const { subject, html, text } = renderMagicEmail(email, code, env.EMAIL_LOGO_URL || '');
-    try {
-      await env.EMAIL.send({
-        to: email,
-        from: parseFromAddress(env.EMAIL_FROM),
-        subject,
-        html,
-        text
-      });
-    } catch (err: any) {
-      const detail = err?.message || 'Failed to send email';
-      return json({ error: detail }, 502);
-    }
-    return new Response(null, { status: 204 });
-  } catch (err: any) {
-    return json({ error: 'Failed to start Magic Auth' }, 502);
-  }
-}
-
-async function handleMagicVerify(request: Request, env: Env): Promise<Response> {
-  if (!env.WORKOS_API_KEY || !env.WORKOS_CLIENT_ID) {
-    return json({ error: 'Magic Auth unavailable' }, 503);
-  }
-  const { email, code } = (await request.json().catch(() => ({}))) as { email?: string; code?: string };
-  if (!email || !code) return json({ error: 'Email and code required' }, 400);
-  try {
-    // WorkOS authenticateWithMagicAuth → POST /user_management/authenticate
-    const payload = await workosPost(env, '/user_management/authenticate', {
-      grant_type: 'urn:workos:oauth:grant-type:magic-auth:code',
-      client_id: env.WORKOS_CLIENT_ID,
-      client_secret: env.WORKOS_API_KEY,
-      email,
-      code
-    });
-    if (!payload.ok) {
-      return json({ error: payload.error || 'Invalid code' }, 401);
-    }
-    const out = payload.data || {};
-    const userId: string =
-      out?.user?.id || out?.user_id || out?.id || `email:${await sha256Hex(email.toLowerCase())}`;
-    const session = await createSession(
-      { userId, email: (out?.user?.email || email).toLowerCase() },
-      env.SESSION_SECRET || (await defaultDevSecret(env))
-    );
-    return json(
-      { session: session.token, user: { email: (out?.user?.email || email).toLowerCase() } },
-      200,
-      { 'Set-Cookie': session.cookie }
-    );
-  } catch (err: any) {
-    return json({ error: 'Verification failed' }, 502);
-  }
-}
-
-async function handleLogout(): Promise<Response> {
-  const expired = `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0; Secure`;
-  return new Response(null, { status: 204, headers: { 'Set-Cookie': expired } });
-}
-
-async function getSessionFromRequest(request: Request, env: Env): Promise<Session | null> {
-  const secret = env.SESSION_SECRET || (await defaultDevSecret(env));
-  const raw = sessionTokenFromRequest(request);
-  if (!raw) return null;
-  try {
-    return await verifySessionCookie(raw, secret);
-  } catch {
-    return null;
-  }
-}
-
-function sessionTokenFromRequest(request: Request): string | null {
-  const auth = request.headers.get('Authorization') || '';
-  const bearer = auth.match(/^Bearer\s+(.+)$/i);
-  if (bearer?.[1]) return bearer[1].trim();
-  const cookie = request.headers.get('Cookie') || '';
-  return parseCookie(cookie)[SESSION_COOKIE] || null;
-}
-
 function json(body: any, status = 200, headers?: HeadersInit): Response {
   const h = new Headers(headers);
   if (!h.has('Content-Type')) h.set('Content-Type', 'application/json; charset=UTF-8');
   return new Response(JSON.stringify(body, null, 2), { status, headers: h });
 }
-
-function withAgentCors(res: Response): Response {
-  const headers = new Headers(res.headers);
-  for (const [key, value] of Object.entries(AGENT_CORS)) {
-    headers.set(key, value);
-  }
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
-}
-
 async function maybeServeAgentDoc(request: Request, env: Env): Promise<Response | null> {
   if (request.method.toUpperCase() !== 'GET') return null;
   const pathname = new URL(request.url).pathname;
@@ -612,34 +588,6 @@ async function maybeServeAgentDoc(request: Request, env: Env): Promise<Response 
   }
   return new Response(asset.body, { status: 200, headers });
 }
-
-async function workosPost(
-  env: Env,
-  path: string,
-  body: unknown
-): Promise<{ ok: boolean; status: number; data: any; error: string }> {
-  const res = await fetch(`https://api.workos.com${path}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${env.WORKOS_API_KEY}`
-    },
-    body: JSON.stringify(body)
-  });
-  const text = await res.text();
-  let data: any = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
-  }
-  const error =
-    (data && (typeof data.message === 'string' ? data.message : data.error)) ||
-    text ||
-    `WorkOS error ${res.status}`;
-  return { ok: res.ok, status: res.status, data, error };
-}
-
 function contentTypeFor(name: string): string {
   const ct = lookupMime(name) || 'application/octet-stream';
   if (ct === 'text/html') return 'text/html; charset=UTF-8';
@@ -676,174 +624,12 @@ function base64Url(bytes: Uint8Array | ArrayBuffer): string {
   const base64 = btoa(bin);
   return base64.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
 }
-
-function parseCookie(header: string): Record<string, string> {
-  const out: Record<string, string> = {};
-  header.split(';').forEach((part) => {
-    const idx = part.indexOf('=');
-    if (idx === -1) return;
-    const k = part.slice(0, idx).trim();
-    const v = part.slice(idx + 1).trim();
-    if (k && v && !out[k]) out[k] = v;
-  });
-  // Also support multiple cookies in single header
-  header.split(/,\s*/).forEach((c) => {
-    const [k, v] = c.split('=');
-    if (k && v) out[k.trim()] = v.trim();
-  });
-  return out;
-}
-
-async function createSession(
-  user: { userId: string; email: string },
-  secret: string
-): Promise<{ token: string; cookie: string }> {
-  const iat = Math.floor(Date.now() / 1000);
-  const exp = iat + SESSION_DAYS * 24 * 60 * 60;
-  const payload: Session = { userId: user.userId, email: user.email, iat, exp };
-  const payloadB64 = base64Url(new TextEncoder().encode(JSON.stringify(payload)));
-  const sig = await hmacSha256Base64Url(payloadB64, secret);
-  const token = `${payloadB64}.${sig}`;
-  const cookie = `${SESSION_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${
-    SESSION_DAYS * 24 * 60 * 60
-  }; Secure`;
-  return { token, cookie };
-}
-
-async function verifySessionCookie(raw: string, secret: string): Promise<Session> {
-  const [payloadB64, sig] = raw.split('.');
-  if (!payloadB64 || !sig) throw new Error('Bad cookie');
-  const expected = await hmacSha256Base64Url(payloadB64, secret);
-  if (!timingSafeEqual(sig, expected)) throw new Error('Bad sig');
-  const jsonStr = new TextDecoder().decode(base64UrlDecode(payloadB64));
-  const sess = JSON.parse(jsonStr) as Session;
-  if (!sess.exp || sess.exp < Math.floor(Date.now() / 1000)) {
-    throw new Error('Expired');
-  }
-  return sess;
-}
-
-function base64UrlDecode(b64url: string): Uint8Array {
-  const base64 = b64url.replace(/-/g, '+').replace(/_/g, '/').padEnd(((b64url.length + 3) >> 2) << 2, '=');
-  const bin = atob(base64);
-  const arr = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-  return arr;
-}
-
-async function hmacSha256Base64Url(data: string, secret: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign', 'verify']
-  );
-  const sig = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(data));
-  return base64Url(new Uint8Array(sig));
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  const aBytes = new TextEncoder().encode(a);
-  const bBytes = new TextEncoder().encode(b);
-  if (aBytes.length !== bBytes.length) return false;
-  let out = 0;
-  for (let i = 0; i < aBytes.length; i++) out |= aBytes[i] ^ bBytes[i];
-  return out === 0;
-}
-
-async function sha256Hex(text: string): Promise<string> {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  const v = new Uint8Array(buf);
-  return Array.from(v)
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
-}
-
-async function defaultDevSecret(env: Env): Promise<string> {
-  // Derive a stable secret for local dev only (not for production)
-  return 'dev-secret-' + (await sha256Hex(env.WORKOS_CLIENT_ID || ''));
-}
-
 class HttpError extends Error {
   status: number;
   constructor(status: number, message: string) {
     super(message);
     this.status = status;
   }
-}
-
-function parseFromAddress(from: string): string | EmailAddress {
-  const m = from.trim().match(/^(.*)<([^>]+)>\s*$/);
-  if (!m) return from.trim();
-  const name = m[1].trim().replace(/^["']|["']$/g, '');
-  const addr = m[2].trim();
-  return name ? { email: addr, name } : addr;
-}
-
-function renderMagicEmail(email: string, code: string, logoUrl?: string) {
-  const subject = 'Your sign-in code';
-  const html = `<!doctype html>
-<html>
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="color-scheme" content="light" />
-  </head>
-  <body style="margin:0;padding:0;background:#f8fafc;color:#172033;font-family:Roboto,'Helvetica Neue',Arial,sans-serif;font-size:16px;line-height:1.72;">
-    <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="background:#f8fafc;padding:24px 0;">
-      <tr>
-        <td align="center">
-          <table width="560" cellpadding="0" cellspacing="0" role="presentation" style="background:#ffffff;border:1px solid #dbe3ee;border-radius:0.8rem;padding:24px;box-shadow:0 1px 2px rgba(15,23,42,0.06);">
-            <tr>
-              <td style="padding-bottom:16px;font-family:Taviraj,Georgia,serif;font-weight:700;font-size:22px;color:#0f172a;">
-                ${logoUrl ? `<img src="${logoUrl}" alt="Slides" style="max-height:32px;display:block;" />` : `Slides`}
-              </td>
-            </tr>
-            <tr>
-              <td style="color:#172033;padding-bottom:8px;">
-                Your sign-in code
-              </td>
-            </tr>
-            <tr>
-              <td>
-                <div style="font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace; font-size:28px; letter-spacing:6px; background:#dbeafe; border:1px solid #dbe3ee; border-radius:0.3rem; padding:12px 16px; display:inline-block; color:#1d4ed8; font-weight:600;">
-                  ${escapeHtml(code)}
-                </div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding-top:12px; color:#64748b;">
-                Expires in 10 minutes. If you didn’t request this, you can ignore this email.
-              </td>
-            </tr>
-          </table>
-          <div style="color:#64748b;font-size:12px;padding-top:12px;">Sent to ${escapeHtml(email)}</div>
-        </td>
-      </tr>
-    </table>
-  </body>
-</html>`;
-  const text = `Slides\n\nYour sign-in code: ${code}\n\nExpires in 10 minutes. If you didn’t request this, ignore this email.\n`;
-  return { subject, html, text };
-}
-
-function escapeHtml(s: string): string {
-  return s.replace(/[&<>"']/g, (c) => {
-    switch (c) {
-      case '&':
-        return '&amp;';
-      case '<':
-        return '&lt;';
-      case '>':
-        return '&gt;';
-      case '"':
-        return '&quot;';
-      case "'":
-        return '&#39;';
-      default:
-        return c;
-    }
-  });
 }
 
 function shareUrlFor(request: Request, name: string): string {
@@ -874,7 +660,8 @@ async function readDeckMeta(env: Env, deckId: string): Promise<DeckMeta | null> 
       createdAt: parsed.createdAt ?? '',
       title: parsed.title ?? null,
       entry: parsed.entry || 'index.html',
-      slug: parsed.slug ?? null
+      slug: parsed.slug ?? null,
+      layout: parsed.layout === 'fixed' ? 'fixed' : null
     };
   } catch {
     return null;

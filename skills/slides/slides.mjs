@@ -3,14 +3,11 @@
  * Slides CLI — bundled with the skill at skills/slides/
  *
  *   node slides.mjs login
- *   node slides.mjs login --email you@example.com
  *   node slides.mjs upload deck.html --slug my-talk
  *
- * Live: https://app.availabooks.com/slides/skills/slides/slides.mjs
+ * Live: https://slides.availabooks.com/skills/slides/slides.mjs
  */
 
-import { createInterface } from "node:readline/promises";
-import { stdin as input, stdout as output } from "node:process";
 import { homedir } from "node:os";
 import { mkdir, readFile, writeFile, chmod, unlink } from "node:fs/promises";
 import { dirname, resolve, basename, extname } from "node:path";
@@ -19,12 +16,9 @@ import { createServer } from "node:http";
 import { randomBytes } from "node:crypto";
 import { execFile } from "node:child_process";
 
-const DEFAULT_HOST = "https://app.availabooks.com";
-/** Must match app `LEGACY_SESSION_COOKIE` in src/auth/session.ts. */
-const LEGACY_SESSION_COOKIE = "availabooks-app-session";
-/** Must match app `COURSE_COOKIE_PREFIX` in src/auth/session.ts. */
-const COURSE_COOKIE_PREFIX = "availabook-course-";
-const COURSE_COOKIE_NAME = /^availabook-course-[A-Za-z0-9_-]{1,128}$/;
+const DEFAULT_HOST = "https://slides.availabooks.com";
+/** The Availabooks account session cookie (Domain=availabooks.com). Must match the app's ACCOUNT_SESSION_COOKIE. */
+const SESSION_COOKIE = "availabooks-session";
 const SESSION_PATH =
   process.env.SLIDES_SESSION_FILE || `${homedir()}/.slides/session`;
 const BROWSER_LOGIN_TIMEOUT_MS = 5 * 60 * 1000;
@@ -34,28 +28,19 @@ function usage() {
 
 Usage:
   slides login [--host URL]
-  slides login --email EMAIL [--code CODE] [--host URL]
-  slides upload <file> [--slug NAME] [--email EMAIL] [--code CODE] [--host URL]
+  slides upload <file> [--slug NAME] [--host URL]
   slides slug <deck-id> --slug NAME [--host URL]
   slides logout
   slides whoami [--host URL]
 
-Default login opens your browser to Availabooks sign-in, then returns a
-session to this CLI via http://127.0.0.1. Pass --email for Magic Auth instead.
+login opens your browser to Availabooks sign-in, then returns a session to
+this CLI via http://127.0.0.1.
 
 Environment:
   SLIDES_HOST          Default ${DEFAULT_HOST}
-  SLIDES_SESSION       Cookie name=value (or bare token) overriding the saved file
+  SLIDES_SESSION       Session cookie value (or ${SESSION_COOKIE}=value) overriding the saved file
   SLIDES_SESSION_FILE  Session file (default ~/.slides/session)
 `;
-}
-
-/**
- * True when `name` is a sealed Availabooks session cookie.
- * @param {string} name
- */
-function isSessionCookieName(name) {
-  return name === LEGACY_SESSION_COOKIE || COURSE_COOKIE_NAME.test(name);
 }
 
 function host() {
@@ -100,12 +85,23 @@ function parseArgs(argv) {
   return args;
 }
 
+/**
+ * Calls `base` (the Slides host or the Availabooks app). Sends that host's Origin, since both refuse
+ * writes from other origins. When the response carries a refreshed session cookie, saves it.
+ * @param {string} base
+ * @param {string} path
+ * @param {RequestInit} [init]
+ */
 async function api(base, path, init = {}) {
   const headers = new Headers(init.headers || {});
   if (!headers.has("Origin")) {
     headers.set("Origin", originFor(base));
   }
   const res = await fetch(`${base}${path}`, { ...init, headers });
+  const refreshed = sessionFromSetCookie(res.headers.getSetCookie());
+  if (refreshed && !process.env.SLIDES_SESSION) {
+    await saveSession(refreshed);
+  }
   const text = await res.text();
   let json = null;
   try {
@@ -117,63 +113,33 @@ async function api(base, path, init = {}) {
 }
 
 /**
- * Picks a live session cookie from Set-Cookie header(s).
- * Skips Max-Age=0 expirations. Prefers course-scoped cookies over the legacy
- * single-session cookie (matches what sign-in writes when an org is present).
- * @param {string | string[] | null | undefined} headerValue
- * @returns {{ name: string; value: string } | null}
+ * The live session cookie value in Set-Cookie headers, skipping expirations (Max-Age=0).
+ * @param {string[]} headers
+ * @returns {string | null}
  */
-function sessionCookieFromSetCookie(headerValue) {
-  if (!headerValue) return null;
-  const parts = Array.isArray(headerValue) ? headerValue : [headerValue];
-  /** @type {{ name: string; value: string } | null} */
-  let legacy = null;
-  /** @type {{ name: string; value: string } | null} */
-  let course = null;
-
-  for (const part of parts) {
-    const str = String(part).trim();
-    if (!str || /\bMax-Age=0\b/i.test(str)) continue;
-    const first = str.split(";")[0];
-    const eq = first.indexOf("=");
-    if (eq < 0) continue;
-    const name = first.slice(0, eq).trim();
-    const value = first.slice(eq + 1).trim();
-    if (!value || !isSessionCookieName(name)) continue;
-    if (name === LEGACY_SESSION_COOKIE) {
-      legacy = { name, value };
-    } else if (name.startsWith(COURSE_COOKIE_PREFIX)) {
-      course = { name, value };
-    }
+function sessionFromSetCookie(headers) {
+  for (const header of headers) {
+    const str = String(header).trim();
+    if (!str.startsWith(`${SESSION_COOKIE}=`) || /\bMax-Age=0\b/i.test(str)) continue;
+    const value = str.split(";")[0].slice(SESSION_COOKIE.length + 1).trim();
+    if (value) return value;
   }
-
-  return course || legacy;
+  return null;
 }
 
 /**
- * Parses a saved session (name=value) or a bare legacy token.
+ * A saved session: `availabooks-session=value` or a bare value.
  * @param {string} raw
- * @returns {{ name: string; value: string } | null}
+ * @returns {string | null}
  */
 function parseStoredSession(raw) {
   const line = raw.trim();
   if (!line) return null;
-  const eq = line.indexOf("=");
-  if (eq > 0) {
-    const name = line.slice(0, eq);
-    const value = line.slice(eq + 1);
-    if (isSessionCookieName(name) && value) {
-      return { name, value };
-    }
+  if (line.startsWith(`${SESSION_COOKIE}=`)) {
+    return line.slice(SESSION_COOKIE.length + 1) || null;
   }
-  return { name: LEGACY_SESSION_COOKIE, value: line };
-}
-
-/**
- * @param {{ name: string; value: string }} session
- */
-function formatStoredSession(session) {
-  return `${session.name}=${session.value}`;
+  // Sessions saved by older versions of this CLI used other cookie names; they no longer work.
+  return line.includes("=") ? null : line;
 }
 
 async function loadSession() {
@@ -181,19 +147,18 @@ async function loadSession() {
     return parseStoredSession(process.env.SLIDES_SESSION);
   }
   try {
-    const raw = await readFile(SESSION_PATH, "utf8");
-    return parseStoredSession(raw);
+    return parseStoredSession(await readFile(SESSION_PATH, "utf8"));
   } catch {
     return null;
   }
 }
 
 /**
- * @param {{ name: string; value: string }} session
+ * @param {string} value
  */
-async function saveSession(session) {
+async function saveSession(value) {
   await mkdir(dirname(SESSION_PATH), { recursive: true });
-  await writeFile(SESSION_PATH, `${formatStoredSession(session)}\n`, {
+  await writeFile(SESSION_PATH, `${SESSION_COOKIE}=${value}\n`, {
     mode: 0o600,
   });
   try {
@@ -211,73 +176,22 @@ async function clearSession() {
   }
 }
 
-async function prompt(question) {
-  if (!input.isTTY) return null;
-  const rl = createInterface({ input, output });
-  try {
-    const answer = await rl.question(question);
-    return answer.trim();
-  } finally {
-    rl.close();
+/**
+ * Where to sign in for this Slides host: it reports the Availabooks app it trusts.
+ * @param {string} base
+ */
+async function appOriginFor(base) {
+  const { res, json } = await api(base, "/api/me");
+  if (!res.ok || typeof json?.appOrigin !== "string") {
+    die(json?.error || `Could not reach ${base} (${res.status}).`);
   }
+  return json.appOrigin.replace(/\/$/, "");
 }
 
-async function startMagic(base, email) {
-  const { res, json } = await api(base, "/api/auth/magic/send", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email }),
-  });
-  if (!res.ok) {
-    die(json?.error || `Could not send a sign-in code (${res.status}).`);
-  }
-}
-
-async function verifyMagic(base, email, code) {
-  const { res, json } = await api(base, "/api/auth/magic/verify", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ email, code }),
-  });
-  if (!res.ok || json?.status !== "authenticated") {
-    die(json?.error || "That code did not work. Request a new one.");
-  }
-  const setCookie =
-    typeof res.headers.getSetCookie === "function"
-      ? res.headers.getSetCookie()
-      : res.headers.get("set-cookie");
-  const session = sessionCookieFromSetCookie(setCookie);
-  if (!session) {
-    die("Signed in, but the host did not return a session cookie.");
-  }
-  await saveSession(session);
-  return { email };
-}
-
-async function ensureSession(base, args) {
+async function ensureSession(base) {
   let session = await loadSession();
   if (session) return session;
-
-  const email = typeof args.email === "string" ? args.email : null;
-  if (email) {
-    let code = typeof args.code === "string" ? args.code : null;
-    if (!code) {
-      await startMagic(base, email);
-      if (!input.isTTY) {
-        console.error(
-          `Sign-in code sent to ${email}. Re-run with --code <6-digit code> to finish.`,
-        );
-        process.exit(2);
-      }
-      code = await prompt(`Code sent to ${email}. Enter it: `);
-      if (!code) die("No code entered.");
-    }
-    await verifyMagic(base, email, code);
-    console.error(`Signed in as ${email}.`);
-  } else {
-    await browserLogin(base);
-  }
-
+  await browserLogin(base);
   session = await loadSession();
   if (!session) {
     die("Signed in, but no session was saved. Try login again.");
@@ -286,11 +200,11 @@ async function ensureSession(base, args) {
 }
 
 /**
- * @param {{ name: string; value: string }} session
+ * @param {string} session
  */
 function sessionHeaders(session) {
   return {
-    Cookie: `${session.name}=${session.value}`,
+    Cookie: `${SESSION_COOKIE}=${session}`,
   };
 }
 
@@ -312,10 +226,11 @@ function openBrowser(url) {
 }
 
 /**
- * Browser login: local callback + Availabooks `/login` UI.
+ * Browser login at the Availabooks app: local callback + its `/login` UI (the app's CLI sign-in flow).
  * @param {string} base
  */
 async function browserLogin(base) {
+  const appOrigin = await appOriginFor(base);
   const state = randomBytes(24).toString("base64url");
 
   /** @type {(value: { code: string; state: string }) => void} */
@@ -363,7 +278,7 @@ async function browserLogin(base) {
   });
 
   const redirectUri = `http://127.0.0.1:${port}/callback`;
-  const loginUrl = `${base}/api/auth/cli/login?${new URLSearchParams({
+  const loginUrl = `${appOrigin}/api/auth/cli/login?${new URLSearchParams({
     redirect_uri: redirectUri,
     state,
   }).toString()}`;
@@ -382,7 +297,7 @@ async function browserLogin(base) {
     clearTimeout(timeout);
     server.close();
 
-    const { res, json } = await api(base, "/api/auth/cli/exchange", {
+    const { res, json } = await api(appOrigin, "/api/auth/cli/exchange", {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
@@ -390,46 +305,25 @@ async function browserLogin(base) {
         state: callback.state,
       }),
     });
-    if (!res.ok || !json?.cookie?.name || !json?.cookie?.value) {
+    if (!res.ok || json?.cookie?.name !== SESSION_COOKIE || !json?.cookie?.value) {
       die(json?.error || "Could not finish browser sign-in.");
     }
-    await saveSession({
-      name: String(json.cookie.name),
-      value: String(json.cookie.value),
-    });
+    await saveSession(String(json.cookie.value));
   } finally {
     clearTimeout(timeout);
     server.close();
   }
 }
 
-async function cmdLogin(base, args) {
-  const email = typeof args.email === "string" ? args.email : null;
-  if (email) {
-    let code = typeof args.code === "string" ? args.code : null;
-    if (!code) {
-      await startMagic(base, email);
-      if (!input.isTTY) {
-        console.error(
-          `Sign-in code sent to ${email}. Re-run: slides login --email ${email} --code <code>`,
-        );
-        process.exit(2);
-      }
-      code = await prompt(`Code sent to ${email}. Enter it: `);
-      if (!code) die("No code entered.");
-    }
-    await verifyMagic(base, email, code);
-    console.log(`Signed in as ${email}.`);
-    return;
-  }
-
+async function cmdLogin(base) {
+  await clearSession();
   await browserLogin(base);
   const session = await loadSession();
   if (!session) die("Signed in, but no session was saved.");
-  const { res, json } = await api(base, "/api/auth/me", {
+  const { json } = await api(base, "/api/me", {
     headers: sessionHeaders(session),
   });
-  if (res.ok && json?.user?.email) {
+  if (json?.authenticated && json?.user?.email) {
     console.log(`Signed in as ${json.user.email}.`);
     return;
   }
@@ -439,18 +333,34 @@ async function cmdLogin(base, args) {
 async function cmdWhoami(base) {
   const session = await loadSession();
   if (!session) die("Not signed in. Run: slides login");
-  const { res, json } = await api(base, "/api/auth/me", {
+  const { json } = await api(base, "/api/me", {
     headers: sessionHeaders(session),
   });
-  if (!res.ok || !json?.user) {
+  if (!json?.authenticated || !json?.user) {
     die(json?.error || "Session expired. Run: slides login");
   }
-  console.log(json.user.email || "signed in");
+  console.log(json.user.email || json.user.name || "signed in");
 }
 
 async function cmdLogout() {
   await clearSession();
   console.log("Signed out.");
+}
+
+/**
+ * Explains a failed call, pointing to `slides login` when the session is missing or expired.
+ * @param {Response} res
+ * @param {any} json
+ * @param {string} fallback
+ */
+function failure(res, json, fallback) {
+  if (res.status === 401) {
+    return "Not signed in, or your session expired. Run: slides login";
+  }
+  if (res.status === 403 && json?.benefitsUrl) {
+    return `${json.error}\nSee ${json.benefitsUrl}`;
+  }
+  return json?.error || `${fallback} (${res.status}).`;
 }
 
 async function cmdUpload(base, args) {
@@ -461,7 +371,7 @@ async function cmdUpload(base, args) {
   if (!existsSync(filePath)) die(`File not found: ${filePath}`);
 
   const slug = typeof args.slug === "string" ? args.slug : null;
-  const session = await ensureSession(base, args);
+  const session = await ensureSession(base);
 
   const buf = await readFile(filePath);
   const name = basename(filePath);
@@ -484,14 +394,14 @@ async function cmdUpload(base, args) {
 
   if (slug) form.set("slug", slug);
 
-  const { res, json } = await api(base, "/slides/api/upload", {
+  const { res, json } = await api(base, "/api/upload", {
     method: "POST",
     headers: sessionHeaders(session),
     body: form,
   });
 
   if (!res.ok) {
-    die(json?.error || `Upload failed (${res.status}).`);
+    die(failure(res, json, "Upload failed"));
   }
 
   console.log(publicUrl(base, json));
@@ -502,10 +412,10 @@ async function cmdSlug(base, args) {
   const slug = typeof args.slug === "string" ? args.slug : args._[2];
   if (!deckId || !slug) die("Usage: slides slug <deck-id> --slug NAME");
 
-  const session = await ensureSession(base, args);
+  const session = await ensureSession(base);
   const { res, json } = await api(
     base,
-    `/slides/api/decks/${encodeURIComponent(deckId)}`,
+    `/api/decks/${encodeURIComponent(deckId)}`,
     {
       method: "PATCH",
       headers: {
@@ -516,7 +426,7 @@ async function cmdSlug(base, args) {
     },
   );
   if (!res.ok) {
-    die(json?.error || `Could not set URL (${res.status}).`);
+    die(failure(res, json, "Could not set URL"));
   }
   console.log(publicUrl(base, json));
 }
@@ -527,7 +437,7 @@ function publicUrl(base, json) {
   if (typeof raw === "string" && raw.startsWith("/")) return `${base}${raw}`;
   const name = json?.slug || json?.id;
   if (!name) die("Upload succeeded but the host did not return a URL.");
-  return `${base}/slides/d/${name}/`;
+  return `${base}/d/${name}/`;
 }
 
 async function main() {
@@ -546,7 +456,7 @@ async function main() {
       await cmdUpload(base, args);
       break;
     case "login":
-      await cmdLogin(base, args);
+      await cmdLogin(base);
       break;
     case "logout":
       await cmdLogout();

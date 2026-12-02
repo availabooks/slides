@@ -11,5 +11,5 @@
     "skipLibCheck": true,
     "types": ["@cloudflare/workers-types"]
   },
-  "include": ["src/worker/**/*.ts", "web/src/**/*.ts", "web/src/**/*.tsx"]
+  "include": ["src/worker/**/*.ts", "web/src/**/*.ts", "web/src/**/*.tsx", "test/**/*.ts"]
 }

@@ -4,8 +4,18 @@
   if (document.querySelector("#impress") || typeof window.impress === "function") return;
   if (document.getElementById("slide-num") && document.querySelector(".picker-grid")) return;
 
+  // Previews (picker, presenter view) draw each slide at this size, then scale it down. Decks that declare their
+  // shape (imported PowerPoint / Google Slides: data-slides-aspect="1.7778") get previews of that shape.
+  const DECLARED_ASPECT = parseFloat(document.documentElement.getAttribute("data-slides-aspect") || "");
   const PREVIEW_W = 1280;
-  const PREVIEW_H = 800;
+  const PREVIEW_H = DECLARED_ASPECT > 0.3 && DECLARED_ASPECT < 4 ? Math.round(PREVIEW_W / DECLARED_ASPECT) : 800;
+  document.documentElement.style.setProperty("--slides-host-preview-h", `${PREVIEW_H}px`);
+  document.documentElement.style.setProperty("--slides-host-preview-ratio", `${PREVIEW_W} / ${PREVIEW_H}`);
+  /** Speaker notes inside a slide. Hidden on the audience view; shown in presenter view. */
+  const NOTES_SELECTOR = "aside.notes, .speaker-notes, [data-speaker-notes]";
+  const PRESENTER = new URLSearchParams(location.search).has("presenter");
+  /** `/d/<id-or-slug>/…`: the deck's public name, for the follow-along QR code. */
+  const DECK_NAME = (location.pathname.match(/^\/d\/([A-Za-z0-9_-]{2,48})(?:\/|$)/) || [])[1] || null;
 
   function findSlides() {
     const scoped = document.querySelectorAll("#deck > .slide, .deck > .slide, [data-slides] > .slide");
@@ -28,9 +38,26 @@
   }
 
   function slideTitle(slide) {
-    const heading = slide.querySelector("h1, h2, h3, [data-slide-title]");
-    const text = (heading?.textContent || slide.textContent || "Slide").replace(/\s+/g, " ").trim();
+    const copy = slide.cloneNode(true);
+    copy.querySelectorAll(NOTES_SELECTOR).forEach((el) => el.remove());
+    const heading = copy.querySelector("h1, h2, h3, [data-slide-title]");
+    const text = (heading?.textContent || copy.textContent || "Slide").replace(/\s+/g, " ").trim();
     return text.length > 42 ? `${text.slice(0, 40)}…` : text || "Slide";
+  }
+
+  /** The slide's speaker notes as nodes: `data-notes="…"` text, or the contents of a notes element. */
+  function slideNotes(slide) {
+    const attr = slide.getAttribute("data-notes");
+    if (attr && attr.trim()) {
+      const p = document.createElement("p");
+      p.textContent = attr.trim();
+      return [p];
+    }
+    const nodes = [];
+    slide.querySelectorAll(NOTES_SELECTOR).forEach((el) => {
+      el.childNodes.forEach((child) => nodes.push(child.cloneNode(true)));
+    });
+    return nodes;
   }
 
   function parseHash() {
@@ -38,6 +65,65 @@
     if (!raw || raw.startsWith("/")) return null;
     const n = parseInt(raw, 10);
     return Number.isFinite(n) ? n : null;
+  }
+
+  /** A scaled, non-interactive copy of a slide (used by the picker and presenter view). */
+  function makeThumb(slide) {
+    const thumb = document.createElement("div");
+    thumb.className = "slides-host-thumb";
+    const frame = document.createElement("div");
+    frame.className = "slides-host-frame";
+    const scaleWrap = document.createElement("div");
+    scaleWrap.className = "slides-host-scale";
+    // Slides inherit text color and font from the deck around them; copies outside the deck (presenter
+    // view, picker) would otherwise pick up the host UI's instead.
+    const around = getComputedStyle(slide.parentElement || document.body);
+    scaleWrap.style.color = around.color;
+    scaleWrap.style.fontFamily = around.fontFamily;
+    scaleWrap.style.fontSize = around.fontSize;
+    scaleWrap.style.lineHeight = around.lineHeight;
+    Object.assign(scaleWrap.style, deckBackdrop(slide));
+    const clone = slide.cloneNode(true);
+    clone.classList.remove("slides-host-active", "active");
+    clone.setAttribute("aria-hidden", "true");
+    clone.setAttribute("inert", "");
+    scaleWrap.appendChild(clone);
+    frame.appendChild(scaleWrap);
+    thumb.appendChild(frame);
+    return thumb;
+  }
+
+  /**
+   * What shows behind a slide in the deck: the first real background on its way up to <html> (the deck
+   * container, <body> or <html>; a color, gradient or image), else the page's white. Transparent slides show
+   * this, so their copies must too, or a dark deck's thumbnails come out light.
+   */
+  function deckBackdrop(slide) {
+    for (let el = slide.parentElement; el; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      const hasColor = cs.backgroundColor !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor);
+      if (hasColor || cs.backgroundImage !== "none") {
+        return {
+          backgroundColor: cs.backgroundColor,
+          backgroundImage: cs.backgroundImage,
+          backgroundSize: cs.backgroundSize,
+          backgroundPosition: cs.backgroundPosition,
+          backgroundRepeat: cs.backgroundRepeat,
+        };
+      }
+    }
+    return { backgroundColor: "#ffffff" };
+  }
+
+  function syncThumbScales(scope) {
+    scope.querySelectorAll(".slides-host-thumb").forEach((thumb) => {
+      const scaleWrap = thumb.querySelector(".slides-host-scale");
+      if (!scaleWrap) return;
+      const width = thumb.clientWidth || 160;
+      const height = thumb.clientHeight || (width * PREVIEW_H) / PREVIEW_W;
+      const scale = Math.min(width / PREVIEW_W, height / PREVIEW_H);
+      scaleWrap.style.transform = `scale(${scale})`;
+    });
   }
 
   function boot() {
@@ -48,7 +134,12 @@
     const root = found.root;
     root.classList.add("slides-host-root");
     document.documentElement.classList.add("slides-host-on");
+    if (PRESENTER) document.documentElement.classList.add("slides-host-presenter-mode");
     slides.forEach((slide) => slide.setAttribute("data-slides-host-slide", ""));
+
+    // Presenter view and the audience view (same deck, same browser) keep each other on the same slide.
+    const channel =
+      typeof BroadcastChannel === "function" ? new BroadcastChannel(`slides-host:${location.pathname}`) : null;
 
     const nav = document.createElement("nav");
     nav.className = "slides-host-nav";
@@ -82,40 +173,241 @@
       '<div class="slides-host-picker-grid"></div>' +
       "</div>";
 
-    document.body.append(nav, hint, numBtn, picker);
+    const qr = buildQr();
+    const presenter = PRESENTER ? buildPresenter() : null;
+
+    if (presenter) {
+      document.body.append(presenter.el, picker);
+    } else {
+      document.body.append(nav, hint, numBtn, picker);
+      if (qr) document.body.append(qr);
+    }
 
     const pickerGrid = picker.querySelector(".slides-host-picker-grid");
     const pickerClose = picker.querySelector(".slides-host-picker-close");
     let index = 0;
     let pickerBuilt = false;
+    let pickerOpener = null;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function updateHash(i) {
       const next = `#${i + 1}`;
       if (location.hash !== next) {
-        history.replaceState(null, "", next);
+        history.replaceState(null, "", `${location.pathname}${location.search}${next}`);
       }
     }
 
-    function show(nextIndex, fromUser) {
-      const next = ((nextIndex % slides.length) + slides.length) % slides.length;
+    /**
+     * Shows slide `nextIndex`. `hash`: update the URL. `broadcast`: tell the other view (off when the
+     * change came from it, so the two windows don't echo forever).
+     */
+    function show(nextIndex, opts) {
+      const options = Object.assign({ hash: true, broadcast: true }, opts);
+      const next = presenter
+        ? Math.min(Math.max(nextIndex, 0), slides.length - 1)
+        : ((nextIndex % slides.length) + slides.length) % slides.length;
       slides.forEach((slide, n) => {
         slide.classList.toggle("slides-host-active", n === next);
       });
       index = next;
       numBtn.textContent = `${index + 1} / ${slides.length}`;
-      if (fromUser !== false) updateHash(index);
+      if (qr) qr.hidden = index !== 0;
+      if (presenter) presenter.render(index);
+      if (options.hash) updateHash(index);
+      if (options.broadcast && channel) channel.postMessage({ type: presenter ? "goto" : "state", index });
     }
 
-    function syncThumbScales() {
-      pickerGrid.querySelectorAll(".slides-host-thumb").forEach((thumb) => {
-        const scaleWrap = thumb.querySelector(".slides-host-scale");
-        if (!scaleWrap) return;
-        const width = thumb.clientWidth || 160;
-        const height = thumb.clientHeight || (width * PREVIEW_H) / PREVIEW_W;
-        const scale = Math.min(width / PREVIEW_W, height / PREVIEW_H);
-        scaleWrap.style.transform = `scale(${scale})`;
+    if (channel) {
+      channel.addEventListener("message", (e) => {
+        const msg = e.data || {};
+        if (msg.type === "hello" && !presenter) {
+          channel.postMessage({ type: "state", index });
+          return;
+        }
+        if ((msg.type === "goto" || msg.type === "state") && Number.isInteger(msg.index)) {
+          if (msg.index >= 0 && msg.index < slides.length && msg.index !== index) {
+            show(msg.index, { broadcast: false });
+          }
+        }
       });
+    }
+
+    function buildQr() {
+      if (PRESENTER || !DECK_NAME) return null;
+      if (document.documentElement.getAttribute("data-slides-qr") === "off") return null;
+      const box = document.createElement("figure");
+      box.className = "slides-host-qr";
+      box.hidden = true;
+      const img = document.createElement("img");
+      img.src = `/api/qr/${DECK_NAME}.svg`;
+      img.alt = `QR code: ${location.origin}/d/${DECK_NAME}/`;
+      img.width = 256;
+      img.height = 256;
+      const caption = document.createElement("figcaption");
+      caption.textContent = "Follow along on your phone";
+      box.append(img, caption);
+      return box;
+    }
+
+    function buildPresenter() {
+      const el = document.createElement("div");
+      el.className = "slides-host-presenter";
+      el.innerHTML =
+        '<header class="slides-host-pv-bar">' +
+        '<h1 class="slides-host-pv-title"></h1>' +
+        '<span class="slides-host-pv-count" aria-live="polite"></span>' +
+        '<span class="slides-host-pv-timer-group" role="group" aria-label="Timer">' +
+        '<span class="slides-host-pv-timer" role="timer" aria-label="Time elapsed">00:00</span>' +
+        '<button type="button" class="slides-host-pv-pause">Pause</button>' +
+        '<button type="button" class="slides-host-pv-reset">Reset</button>' +
+        "</span>" +
+        '<button type="button" class="slides-host-pv-all" title="All slides (G)">All slides</button>' +
+        '<button type="button" class="slides-host-pv-open" title="Open the audience view in another tab">Open slideshow</button>' +
+        "</header>" +
+        '<section class="slides-host-pv-current" aria-label="Current slide">' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Current" aria-label="Current slide: click for the next one"></button></section>' +
+        '<section class="slides-host-pv-prev" aria-label="Previous slide">' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Previous" aria-label="Go to previous slide"></button></section>' +
+        '<section class="slides-host-pv-next" aria-label="Next slide">' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Next" aria-label="Go to next slide"></button></section>' +
+        '<section class="slides-host-pv-notes" aria-label="Speaker notes">' +
+        '<h2 class="slides-host-pv-label">Notes</h2><div class="slides-host-pv-notes-body"></div></section>';
+
+      el.querySelector(".slides-host-pv-title").textContent = document.title || "Presenter view";
+      document.title = `Presenter · ${document.title || "Slides"}`;
+      const count = el.querySelector(".slides-host-pv-count");
+      const notesBody = el.querySelector(".slides-host-pv-notes-body");
+      const stages = {
+        current: el.querySelector(".slides-host-pv-current .slides-host-pv-stage"),
+        next: el.querySelector(".slides-host-pv-next .slides-host-pv-stage"),
+        prev: el.querySelector(".slides-host-pv-prev .slides-host-pv-stage"),
+      };
+      const thumbs = slides.map(() => null);
+      const thumbFor = (n) => (thumbs[n] = thumbs[n] || makeThumb(slides[n]));
+
+      /** Fits a preview (and its label, which sits right on top of it) inside its stage. */
+      function fit(stage) {
+        const thumb = stage.querySelector(".slides-host-thumb");
+        if (!thumb) return;
+        const label = stage.querySelector(".slides-host-pv-label");
+        const w = stage.clientWidth;
+        const h = stage.clientHeight - (label ? label.offsetHeight + 6 : 0);
+        const scale = Math.min(w / PREVIEW_W, h / PREVIEW_H);
+        thumb.style.width = `${Math.floor(PREVIEW_W * scale)}px`;
+        thumb.style.height = `${Math.floor(PREVIEW_H * scale)}px`;
+        syncThumbScales(stage);
+      }
+      const fitAll = () => Object.values(stages).forEach(fit);
+
+      function place(stage, n, emptyText) {
+        // The label goes in the same box as the preview, so it lines up with the preview's top-left corner.
+        const frame = document.createElement("span");
+        frame.className = "slides-host-pv-frame";
+        const label = document.createElement("span");
+        label.className = "slides-host-pv-label";
+        label.textContent = stage.dataset.label;
+        frame.appendChild(label);
+        const has = n >= 0 && n < slides.length;
+        if (stage.tagName === "BUTTON") stage.disabled = !has;
+        if (has) {
+          // Each copy can live in only one place; the same slide never shows twice at once.
+          frame.appendChild(thumbFor(n));
+        } else {
+          const empty = document.createElement("span");
+          empty.className = "slides-host-pv-empty";
+          empty.textContent = emptyText;
+          frame.appendChild(empty);
+        }
+        stage.replaceChildren(frame);
+        fit(stage);
+      }
+
+      function render(n) {
+        count.textContent = `Slide ${n + 1} of ${slides.length}`;
+        place(stages.current, n, "");
+        // Clicking the current slide advances, like clicking a slide in PowerPoint; nothing to do on the last one.
+        stages.current.disabled = n >= slides.length - 1;
+        place(stages.next, n + 1, "End of deck");
+        place(stages.prev, n - 1, "Start of deck");
+        const notes = slideNotes(slides[n]);
+        if (notes.length) {
+          notesBody.replaceChildren(...notes);
+        } else {
+          const none = document.createElement("p");
+          none.className = "slides-host-pv-empty";
+          none.textContent = "No notes for this slide.";
+          notesBody.replaceChildren(none);
+        }
+        notesBody.scrollTop = 0;
+      }
+
+      // The timer survives a refresh of this tab (sessionStorage is per tab, so a new presenter tab starts at 0).
+      // State: `base` ms counted before `since`; `since` is when it last started running, or null while paused.
+      const timer = el.querySelector(".slides-host-pv-timer");
+      const pauseBtn = el.querySelector(".slides-host-pv-pause");
+      const timerKey = `slides-host-timer:${location.pathname}`;
+      let clock = { base: 0, since: Date.now() };
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(timerKey) || "null");
+        if (saved && typeof saved.base === "number" && (saved.since === null || typeof saved.since === "number")) {
+          clock = saved;
+        }
+      } catch {
+        // Storage blocked: the timer still works, it just starts over on refresh.
+      }
+      const saveClock = () => {
+        try {
+          sessionStorage.setItem(timerKey, JSON.stringify(clock));
+        } catch {}
+      };
+      const elapsed = () => clock.base + (clock.since === null ? 0 : Date.now() - clock.since);
+      const tick = () => {
+        const s = Math.max(0, Math.floor(elapsed() / 1000));
+        const hh = Math.floor(s / 3600);
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        timer.textContent = hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+        const paused = clock.since === null;
+        timer.classList.toggle("is-paused", paused);
+        pauseBtn.textContent = paused ? "Resume" : "Pause";
+        pauseBtn.setAttribute("aria-pressed", String(paused));
+      };
+      saveClock();
+      tick();
+      setInterval(tick, 1000);
+      pauseBtn.addEventListener("click", () => {
+        clock = clock.since === null ? { base: clock.base, since: Date.now() } : { base: elapsed(), since: null };
+        saveClock();
+        tick();
+      });
+      // Reset goes back to 00:00 and keeps the timer running or paused, as it was.
+      el.querySelector(".slides-host-pv-reset").addEventListener("click", () => {
+        clock = { base: 0, since: clock.since === null ? null : Date.now() };
+        saveClock();
+        tick();
+      });
+
+      stages.next.addEventListener("click", () => show(index + 1));
+      stages.current.addEventListener("click", () => show(index + 1));
+      stages.prev.addEventListener("click", () => show(index - 1));
+      el.querySelector(".slides-host-pv-all").addEventListener("click", (e) => openPicker(e.currentTarget));
+      el.querySelector(".slides-host-pv-open").addEventListener("click", openAudience);
+
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(fitAll);
+        Object.values(stages).forEach((stage) => ro.observe(stage));
+      } else {
+        window.addEventListener("resize", fitAll);
+      }
+
+      return { el, render };
+    }
+
+    /** From presenter view: (re)opens the audience tab on the current slide. */
+    function openAudience() {
+      // A named target brings back the same audience tab instead of opening another.
+      const win = window.open(`${location.pathname}#${index + 1}`, `slides-host-audience:${location.pathname}`);
+      win?.focus();
     }
 
     function buildPicker() {
@@ -132,18 +424,7 @@
         label.innerHTML = `<span>${n + 1}</span><span class="title"></span>`;
         label.querySelector(".title").textContent = slideTitle(slide);
 
-        const thumb = document.createElement("div");
-        thumb.className = "slides-host-thumb";
-        const frame = document.createElement("div");
-        frame.className = "slides-host-frame";
-        const scaleWrap = document.createElement("div");
-        scaleWrap.className = "slides-host-scale";
-        const clone = slide.cloneNode(true);
-        clone.classList.remove("slides-host-active", "active");
-        scaleWrap.appendChild(clone);
-        frame.appendChild(scaleWrap);
-        thumb.appendChild(frame);
-        item.append(label, thumb);
+        item.append(label, makeThumb(slide));
         item.addEventListener("click", () => {
           closePicker();
           show(n);
@@ -151,10 +432,11 @@
         pickerGrid.appendChild(item);
       });
       pickerBuilt = true;
-      syncThumbScales();
+      syncThumbScales(pickerGrid);
     }
 
-    function openPicker() {
+    function openPicker(opener) {
+      pickerOpener = opener || numBtn;
       picker.hidden = false;
       picker.classList.add("open");
       if (!pickerBuilt) buildPicker();
@@ -163,7 +445,7 @@
       });
       const current = pickerGrid.querySelector(".slides-host-picker-item.current");
       requestAnimationFrame(() => {
-        syncThumbScales();
+        syncThumbScales(pickerGrid);
         current?.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
       });
       pickerClose.focus();
@@ -172,12 +454,12 @@
     function closePicker() {
       picker.classList.remove("open");
       picker.hidden = true;
-      numBtn.focus();
+      pickerOpener?.focus();
     }
 
     nav.querySelector("[data-slides-prev]").addEventListener("click", () => show(index - 1));
     nav.querySelector("[data-slides-next]").addEventListener("click", () => show(index + 1));
-    numBtn.addEventListener("click", openPicker);
+    numBtn.addEventListener("click", () => openPicker(numBtn));
     pickerClose.addEventListener("click", closePicker);
     picker.addEventListener("click", (e) => {
       if (e.target === picker) closePicker();
@@ -222,6 +504,7 @@
           return;
         }
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (picker.classList.contains("open")) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -229,10 +512,10 @@
         }
         return;
       }
-      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown" || e.key === "ArrowDown") {
         e.preventDefault();
         show(index + 1);
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp" || e.key === "ArrowUp") {
         e.preventDefault();
         show(index - 1);
       } else if (e.key === "Home") {
@@ -243,22 +526,27 @@
         show(slides.length - 1);
       } else if (e.key === "g" || e.key === "G") {
         e.preventDefault();
-        openPicker();
+        openPicker(document.activeElement instanceof HTMLElement ? document.activeElement : null);
       }
     });
 
     window.addEventListener("hashchange", () => {
       const n = parseHash();
-      if (n && n >= 1 && n <= slides.length) show(n - 1, false);
+      if (n && n >= 1 && n <= slides.length) show(n - 1, { hash: false });
     });
 
     window.addEventListener("resize", () => {
-      if (pickerBuilt) syncThumbScales();
+      if (pickerBuilt) syncThumbScales(pickerGrid);
     });
 
     const fromHash = parseHash();
-    if (fromHash && fromHash >= 1 && fromHash <= slides.length) show(fromHash - 1, false);
-    else show(0);
+    // A presenter tab starts quietly, then follows whichever slide the audience view is on.
+    const quiet = { hash: false, broadcast: !presenter };
+    if (fromHash && fromHash >= 1 && fromHash <= slides.length) show(fromHash - 1, quiet);
+    else show(0, { broadcast: !presenter });
+
+    // A new presenter view asks the open audience view which slide it's on.
+    if (presenter && channel) channel.postMessage({ type: "hello" });
   }
 
   if (document.readyState === "loading") {
