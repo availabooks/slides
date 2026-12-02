@@ -439,10 +439,37 @@ button.slides-host-pv-stage:not(:disabled) {
   cursor: pointer;
 }
 
+/* Previous / next: the preview you're about to pick lights up (hover, keyboard focus, pressing). */
 button.slides-host-pv-stage:focus-visible {
-  outline: 3px solid #3b82f6;
-  outline-offset: 2px;
-  border-radius: 10px;
+  outline: none;
+}
+
+button.slides-host-pv-stage .slides-host-thumb {
+  transition: box-shadow 0.12s ease, transform 0.12s ease, border-color 0.12s ease;
+}
+
+button.slides-host-pv-stage:not(:disabled):hover .slides-host-thumb,
+button.slides-host-pv-stage:not(:disabled):focus-visible .slides-host-thumb {
+  border-color: #93c5fd;
+  box-shadow: 0 0 0 3px #93c5fd, 0 8px 24px rgba(0, 0, 0, 0.45);
+  transform: translateY(-2px);
+}
+
+button.slides-host-pv-stage:not(:disabled):active .slides-host-thumb {
+  box-shadow: 0 0 0 3px #bfdbfe;
+  transform: scale(0.985);
+}
+
+button.slides-host-pv-stage:not(:disabled):hover .slides-host-pv-label,
+button.slides-host-pv-stage:not(:disabled):focus-visible .slides-host-pv-label {
+  color: #bfdbfe;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  button.slides-host-pv-stage .slides-host-thumb {
+    transition: none;
+    transform: none !important;
+  }
 }
 
 .slides-host-pv-stage .slides-host-thumb {
