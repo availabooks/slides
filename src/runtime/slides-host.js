@@ -146,12 +146,11 @@
     nav.setAttribute("aria-label", "Slide controls");
     nav.innerHTML =
       '<button type="button" data-slides-prev aria-label="Previous slide">←</button>' +
-      '<button type="button" data-slides-next aria-label="Next slide">→</button>' +
-      '<button type="button" data-slides-presenter aria-label="Open presenter view" title="Presenter view (P)">Presenter</button>';
+      '<button type="button" data-slides-next aria-label="Next slide">→</button>';
 
     const hint = document.createElement("p");
     hint.className = "slides-host-hint";
-    hint.textContent = "← → · space · swipe · # · P presenter";
+    hint.textContent = "← → · space · swipe · #";
 
     const numBtn = document.createElement("button");
     numBtn.type = "button";
@@ -259,13 +258,14 @@
         '<span class="slides-host-pv-count" aria-live="polite"></span>' +
         '<button type="button" class="slides-host-pv-timer" title="Click to restart the timer">00:00</button>' +
         '<button type="button" class="slides-host-pv-all" title="All slides (G)">All slides</button>' +
+        '<button type="button" class="slides-host-pv-open" title="Open the audience view in another tab">Open slideshow</button>' +
         "</header>" +
         '<section class="slides-host-pv-current" aria-label="Current slide">' +
         '<h2 class="slides-host-pv-label">Current</h2><div class="slides-host-pv-stage"></div></section>' +
-        '<section class="slides-host-pv-next" aria-label="Next slide">' +
-        '<h2 class="slides-host-pv-label">Next</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to next slide"></button></section>' +
         '<section class="slides-host-pv-prev" aria-label="Previous slide">' +
         '<h2 class="slides-host-pv-label">Previous</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to previous slide"></button></section>' +
+        '<section class="slides-host-pv-next" aria-label="Next slide">' +
+        '<h2 class="slides-host-pv-label">Next</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to next slide"></button></section>' +
         '<section class="slides-host-pv-notes" aria-label="Speaker notes">' +
         '<h2 class="slides-host-pv-label">Notes</h2><div class="slides-host-pv-notes-body"></div></section>' +
         '<nav class="slides-host-pv-controls" aria-label="Slide controls">' +
@@ -351,6 +351,7 @@
       stages.next.addEventListener("click", () => show(index + 1));
       stages.prev.addEventListener("click", () => show(index - 1));
       el.querySelector(".slides-host-pv-all").addEventListener("click", (e) => openPicker(e.currentTarget));
+      el.querySelector(".slides-host-pv-open").addEventListener("click", openAudience);
 
       if (typeof ResizeObserver === "function") {
         const ro = new ResizeObserver(fitAll);
@@ -362,10 +363,10 @@
       return { el, render };
     }
 
-    function openPresenter() {
-      const url = `${location.pathname}?presenter=1#${index + 1}`;
-      // A named target: pressing P again brings back the same presenter tab instead of opening another.
-      const win = window.open(url, `slides-host-presenter:${location.pathname}`);
+    /** From presenter view: (re)opens the audience tab on the current slide. */
+    function openAudience() {
+      // A named target brings back the same audience tab instead of opening another.
+      const win = window.open(`${location.pathname}#${index + 1}`, `slides-host-audience:${location.pathname}`);
       win?.focus();
     }
 
@@ -418,7 +419,6 @@
 
     nav.querySelector("[data-slides-prev]").addEventListener("click", () => show(index - 1));
     nav.querySelector("[data-slides-next]").addEventListener("click", () => show(index + 1));
-    nav.querySelector("[data-slides-presenter]").addEventListener("click", openPresenter);
     numBtn.addEventListener("click", () => openPicker(numBtn));
     pickerClose.addEventListener("click", closePicker);
     picker.addEventListener("click", (e) => {
@@ -487,9 +487,6 @@
       } else if (e.key === "g" || e.key === "G") {
         e.preventDefault();
         openPicker(document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      } else if ((e.key === "p" || e.key === "P") && !presenter) {
-        e.preventDefault();
-        openPresenter();
       }
     });
 

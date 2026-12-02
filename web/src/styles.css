@@ -499,6 +499,22 @@ input.input:focus {
   font-weight: 600;
 }
 
+.deck-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.deck-actions .btn {
+  margin-top: 0;
+  border: 1px solid transparent;
+}
+
+.deck-actions .btn-ghost {
+  border-color: var(--border);
+}
+
 .login {
   max-width: 22rem;
 }

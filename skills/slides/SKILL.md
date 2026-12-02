@@ -101,7 +101,7 @@ Same `Cookie` and `Origin` headers as upload.
 Decks that use `#deck > .slide` (or `.deck > section`) get the host runtime. It adds:
 
 - **Speaker notes.** Put them inside the slide as `<aside class="notes">…</aside>` (HTML allowed), or as a `data-notes="…"` attribute on the slide. `.speaker-notes` and `[data-speaker-notes]` also work. Notes are never shown to the audience. Write notes whenever the user wants talking points.
-- **Presenter view.** Press `P` (or the **Presenter** button) to open a second tab with the current, next and previous slides, the notes, a timer and an "All slides" grid. Moving in either tab moves the other (same browser).
+- **Presenter view.** Only for the presenter: the audience view has no presenter button. On **My decks**, **Present** opens presenter view in a new tab (current slide large, previous and next under it, notes on the right, a timer and an "All slides" grid) and turns the current tab into the slideshow. Moving in either tab moves the other (same browser). Presenter view is also at `/d/<name>/?presenter=1`.
 - **Follow-along QR code** on the first slide, bottom right: "Follow along on your phone", linking to the deck. To turn it off, add `data-slides-qr="off"` to `<html>`.
 
 ```html

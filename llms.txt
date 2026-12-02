@@ -14,7 +14,7 @@ The skill folder is the whole package: markdown + a zero-dependency Node CLI.
 
 Load the skill whenever you need to host or share HTML/CSS/JS slides (Reveal.js, impress.js, or hand-written decks).
 
-Decks that use `#deck > .slide` (or `.deck > section`) automatically get mobile swipe, shareable `#n` links, a thumbnail jumper, a presenter view (`P`) that shows speaker notes from `<aside class="notes">`, and a follow-along QR code on the first slide (`<html data-slides-qr="off">` turns it off). Reveal.js keeps its own `#/n` + overview. See the skill.
+Decks that use `#deck > .slide` (or `.deck > section`) automatically get mobile swipe, shareable `#n` links, a thumbnail jumper, a presenter view (opened from **Present** on My decks, not from the audience view) that shows speaker notes from `<aside class="notes">`, and a follow-along QR code on the first slide (`<html data-slides-qr="off">` turns it off). Reveal.js keeps its own `#/n` + overview. See the skill.
 
     curl -fsSL -o slides.zip https://slides.availabooks.com/skills/slides.zip
     unzip slides.zip
