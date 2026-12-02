@@ -1,19 +1,29 @@
+/* AvailaBooks brand (brand.md): the same tokens and fonts as app.availabooks.com, availabooks.com and the books. */
 :root {
   --font-zoom: 1;
-  --page-bg: #f8fafc;
+  --avb-ink: #1B2A4A;
+  --avb-ai: #C2662D;
+  --avb-ai-text: #A4521F;
+  --avb-tld: #7A8499;
+  --avb-navy-ground: #16233D;
+  --font-serif: "Alegreya", Georgia, "Times New Roman", serif;
+  --font-sans: "Alegreya Sans", "Segoe UI", system-ui, sans-serif;
+  --page-bg: #F5F6F8;
   --surface: #ffffff;
-  --surface-soft: #f1f5f9;
-  --surface-muted: #e2e8f0;
-  --text: #172033;
-  --text-muted: #64748b;
-  --heading: #0f172a;
-  --accent: #2563eb;
-  --accent-strong: #1d4ed8;
-  --accent-soft: #dbeafe;
-  --danger: #dc2626;
-  --border: #dbe3ee;
-  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
-  --shadow-md: 0 12px 30px rgba(15, 23, 42, 0.12);
+  --surface-soft: #EDEFF3;
+  --surface-muted: #DCE0E7;
+  --text: #1A1F2B;
+  --text-muted: #5D6575;
+  --heading: var(--avb-ink);
+  /* Navy is the primary action color. */
+  --accent: var(--avb-ink);
+  --accent-strong: var(--avb-navy-ground);
+  --accent-soft: color-mix(in srgb, var(--avb-ink) 10%, #ffffff);
+  --accent-tint: color-mix(in srgb, var(--avb-ink) 22%, #ffffff);
+  --danger: #B91C1C;
+  --border: #DCE0E7;
+  --shadow-sm: 0 1px 2px color-mix(in srgb, var(--avb-navy-ground) 8%, transparent);
+  --shadow-md: 0 12px 30px color-mix(in srgb, var(--avb-navy-ground) 12%, transparent);
   --radius-sm: 0.3rem;
   --radius-md: 0.8rem;
 }
@@ -33,7 +43,7 @@ body,
 body {
   margin: 0;
   min-height: 100vh;
-  font-family: "Roboto", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans);
   font-weight: 400;
   font-size: 1rem;
   line-height: 1.72;
@@ -49,7 +59,7 @@ a:link {
 }
 
 a:visited {
-  color: #4f46e5;
+  color: var(--accent);
 }
 
 a:hover {
@@ -89,9 +99,9 @@ a:hover {
   flex: 1 1 auto;
   margin: 0;
   overflow: hidden;
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.05rem, 2.8vw, 1.35rem);
-  font-weight: 700;
+  font-weight: 500;
   line-height: 1.2;
   color: var(--heading);
 }
@@ -111,6 +121,59 @@ a:hover {
   color: var(--accent-strong);
 }
 
+/* AvailaBooks wordmark (brand.md §1), as in the app's header. */
+.avb-logo {
+  font-family: var(--font-serif);
+  font-weight: 500;
+  letter-spacing: 0.005em;
+  color: var(--avb-ink);
+}
+.avb-logo .avb-ai {
+  color: var(--avb-ai);
+}
+.nav-brand-product {
+  color: var(--text-muted);
+  font-weight: 400;
+}
+
+/* Pricing */
+.pricing-lead strong {
+  color: var(--heading);
+}
+.pricing-price {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 2.25rem;
+  font-weight: 500;
+  line-height: 1.1;
+  color: var(--heading);
+}
+.pricing-price span {
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.pricing-section-title {
+  margin: 0.5rem 0 0;
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--heading);
+}
+.pricing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+/* Page not found (inside the site) */
+.not-found {
+  max-width: 36rem;
+  padding: 3rem 0;
+}
+
 .header-actions {
   display: flex;
   align-items: center;
@@ -124,7 +187,7 @@ a:hover {
   min-height: 2.4rem;
   padding: 0 0.7rem;
   color: var(--text-muted);
-  font-family: "Roboto", "Helvetica Neue", Arial, sans-serif;
+  font-family: var(--font-sans);
   font-size: 0.92rem;
   font-weight: 500;
   text-decoration: none;
@@ -170,12 +233,12 @@ a:hover {
 }
 
 .login-button.logged-in {
-  background: #2e7d32;
+  background: var(--avb-ink);
   color: #fff;
 }
 
 .login-button.logged-in:hover {
-  background: #256628;
+  background: var(--avb-navy-ground);
   color: #fff;
 }
 
@@ -187,11 +250,11 @@ a:hover {
 
 .book-title {
   margin-top: 0;
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(2.4rem, 7vw, 4rem);
   line-height: 1.05;
   text-align: center;
-  font-weight: 700;
+  font-weight: 500;
   color: var(--heading);
 }
 
@@ -204,19 +267,19 @@ a:hover {
 }
 
 .h1 {
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.35rem, 4vw, 2.1rem);
   line-height: 1.18;
   color: var(--heading);
-  font-weight: 700;
+  font-weight: 500;
   margin: 0 0 1rem;
 }
 
 .h2 {
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.2rem, 3vw, 1.45rem);
   color: var(--heading);
-  font-weight: 700;
+  font-weight: 500;
   letter-spacing: -0.015em;
   margin: 0 0 0.8rem;
 }
@@ -352,7 +415,7 @@ textarea.input:focus,
 input.input:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.13);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--avb-ink) 13%, transparent);
 }
 
 .field-label {
@@ -482,7 +545,7 @@ input.input:focus {
 
 .pricing-grid {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 40rem);
   gap: 1rem;
 }
 
@@ -499,7 +562,7 @@ input.input:focus {
 }
 
 .pricing-card-featured {
-  border-color: #bfdbfe;
+  border-color: var(--accent-tint);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
@@ -532,9 +595,9 @@ input.input:focus {
 code {
   font-family: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
   font-size: 0.92em;
-  color: #0f766e;
-  background: #ecfdf5;
-  border: 1px solid #bbf7d0;
+  color: var(--avb-ink);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-tint);
   border-radius: 0.35rem;
   padding: 0.08rem 0.32rem;
 }
@@ -577,9 +640,9 @@ code {
   border: 1px solid var(--border);
   border-radius: calc(var(--radius-md) + 0.15rem);
   background:
-    radial-gradient(120% 90% at 12% 0%, #eff6ff 0%, transparent 55%),
-    radial-gradient(90% 80% at 100% 20%, #e0f2fe 0%, transparent 50%),
-    linear-gradient(165deg, #f8fafc 0%, #eef4fb 48%, #f8fafc 100%);
+    radial-gradient(120% 90% at 12% 0%, var(--accent-soft) 0%, transparent 55%),
+    radial-gradient(90% 80% at 100% 20%, color-mix(in srgb, var(--avb-ink) 6%, #ffffff) 0%, transparent 50%),
+    linear-gradient(165deg, var(--page-bg) 0%, var(--surface-soft) 48%, var(--page-bg) 100%);
   box-shadow: var(--shadow-sm);
   isolation: isolate;
 }
@@ -589,8 +652,8 @@ code {
   inset: 0;
   border-radius: inherit;
   background-image:
-    linear-gradient(rgba(37, 99, 235, 0.045) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(37, 99, 235, 0.045) 1px, transparent 1px);
+    linear-gradient(color-mix(in srgb, var(--avb-ink) 4.5%, transparent) 1px, transparent 1px),
+    linear-gradient(90deg, color-mix(in srgb, var(--avb-ink) 4.5%, transparent) 1px, transparent 1px);
   background-size: 28px 28px;
   mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.55), transparent 88%);
   pointer-events: none;
@@ -609,7 +672,7 @@ code {
 
 .home-kicker {
   margin: 0;
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(2.1rem, 5.5vw, 3.15rem);
   font-weight: 700;
   line-height: 1;
@@ -620,9 +683,9 @@ code {
 .home-headline {
   margin: 0;
   max-width: 16ch;
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: clamp(1.55rem, 3.6vw, 2.35rem);
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.15;
   letter-spacing: -0.02em;
   color: var(--heading);
@@ -700,8 +763,8 @@ code {
 }
 
 .home-slide-front {
-  border-color: #bfdbfe;
-  box-shadow: var(--shadow-md), 0 0 0 1px rgba(37, 99, 235, 0.06);
+  border-color: var(--accent-tint);
+  box-shadow: var(--shadow-md), 0 0 0 1px color-mix(in srgb, var(--avb-ink) 6%, transparent);
   animation: home-slide-front 4.2s ease-in-out infinite alternate;
 }
 
@@ -717,7 +780,7 @@ code {
 }
 
 .home-slide-title {
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.85rem;
   font-weight: 700;
   line-height: 1.1;
@@ -794,7 +857,7 @@ code {
 
 .home-slide-chart b:nth-child(2) {
   height: 68%;
-  background: #93c5fd;
+  background: var(--accent-tint);
 }
 
 .home-slide-chart b:nth-child(3) {
@@ -862,7 +925,7 @@ code {
 
 .home-feature-title {
   margin: 0 0 0.45rem;
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.15rem;
   font-weight: 700;
   color: var(--heading);
@@ -902,7 +965,7 @@ code {
 }
 
 .home-example:hover {
-  border-color: #bfdbfe;
+  border-color: var(--accent-tint);
   background: var(--surface);
   color: inherit;
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -916,7 +979,7 @@ code {
 }
 
 .home-example-title {
-  font-family: "Taviraj", Georgia, serif;
+  font-family: var(--font-serif);
   font-size: 1.05rem;
   font-weight: 700;
   line-height: 1.25;
@@ -1081,4 +1144,11 @@ code {
   .home-slide-title {
     font-size: 1.55rem;
   }
+}
+
+/* Links in running text are underlined (navy sits close to the text color), as on app.availabooks.com. */
+main :is(p, li) a:not([class]):link,
+main :is(p, li) a:not([class]):visited {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
 }

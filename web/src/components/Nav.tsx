@@ -18,7 +18,12 @@ export default function Nav() {
   return (
     <header className="entry-header">
       <h1 className="post-title entry-title">
-        <Link to="/">Slides</Link>
+        <Link to="/" className="nav-brand" aria-label="AvailaBooks Slides, home">
+          <span className="avb-logo" aria-hidden="true">
+            Av<span className="avb-ai">ai</span>laBooks
+          </span>{' '}
+          <span className="nav-brand-product" aria-hidden="true">Slides</span>
+        </Link>
       </h1>
       <nav className="header-actions">
         <Link to="/upload" className="header-text-link">

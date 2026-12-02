@@ -6,6 +6,7 @@ import Home from './pages/Home';
 import Upload from './pages/Upload';
 import Decks from './pages/Decks';
 import Pricing from './pages/Pricing';
+import NotFound from './pages/NotFound';
 import './styles.css';
 
 const router = createBrowserRouter([
@@ -16,7 +17,8 @@ const router = createBrowserRouter([
       { index: true, element: <Home /> },
       { path: '/upload', element: <Upload /> },
       { path: '/decks', element: <Decks /> },
-      { path: '/pricing', element: <Pricing /> }
+      { path: '/pricing', element: <Pricing /> },
+      { path: '*', element: <NotFound /> }
     ]
   }
 ]);

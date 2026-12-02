@@ -11,7 +11,23 @@ export type Me = {
   canPublish?: boolean;
   /** The app's page on what an account includes. */
   benefitsUrl?: string;
+  /** The Availabooks app, e.g. https://app.availabooks.com. */
+  appOrigin?: string;
 };
+
+const DEFAULT_APP_ORIGIN = 'https://app.availabooks.com';
+
+/**
+ * Where to get an AvailaBooks account ($5 a year, includes Slides). Signed out: the app's sign-up for an
+ * AvailaBooks account (no Google/Teather), coming back to Upload. Signed in with an account without Slides (a free
+ * Google account, or unpaid): the app's account page, which has "Switch to an AvailaBooks account" and payment.
+ */
+export function getAccountHref(me: Me | null): string {
+  const app = me?.appOrigin || DEFAULT_APP_ORIGIN;
+  if (me?.authenticated) return `${app}/account`;
+  const back = `${window.location.origin}/upload`;
+  return `${app}/login?create=availabooks&next=${encodeURIComponent(back)}`;
+}
 
 /** Where to send someone to sign in. `/sign-in` redirects to Availabooks sign-in too. */
 export function signInHref(me: Me | null): string {
@@ -60,7 +76,8 @@ export function NoSlidesNotice({ me }: { me: Me }) {
     <p className="muted lead">
       Slides comes with an AvailaBooks account ($5 a year), for students and instructors alike.
       {me.user?.email ? ` ${me.user.email} doesn't include it.` : ''}{' '}
-      <a href={me.benefitsUrl || 'https://app.availabooks.com/benefits'}>See what an account includes</a>.
+      <a href={getAccountHref(me)}>Get an AvailaBooks account</a> or{' '}
+      <a href={me.benefitsUrl || `${DEFAULT_APP_ORIGIN}/benefits`}>see what it includes</a>.
     </p>
   );
 }

@@ -3,6 +3,7 @@ import { unzipSync } from 'fflate';
 import { lookup as lookupMime } from 'mime-types';
 import qrcode from 'qrcode-generator';
 import { type Account, type AuthEnv, benefitsUrl, checkAccount, isSameOrigin, loginUrl, signOut } from './auth';
+import { errorPage, notFoundPage } from './pages';
 
 export interface Env extends AuthEnv {
   DECKS: R2Bucket;
@@ -45,6 +46,9 @@ type DeckMeta = {
   slug: string | null;
 };
 
+/** The site's own pages (the SPA's routes). Any other address that isn't a file gets the "can't be found" page. */
+const SPA_ROUTES = new Set(['/', '/upload', '/decks', '/pricing']);
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
@@ -52,18 +56,28 @@ export default {
     if (url.pathname.startsWith('/api/')) {
       return handleApi(request, env);
     }
-    // Sign-in happens at the Availabooks app; come back to the deck library afterward.
-    if (url.pathname === '/sign-in' || url.pathname === '/sign-in/') {
-      return Response.redirect(loginUrl(env, `${url.origin}/decks`), 302);
+    try {
+      // Sign-in happens at the Availabooks app; come back to the deck library afterward.
+      if (url.pathname === '/sign-in' || url.pathname === '/sign-in/') {
+        return Response.redirect(loginUrl(env, `${url.origin}/decks`), 302);
+      }
+      if (url.pathname === '/' || url.pathname.startsWith('/d/')) {
+        const deckResp = await maybeServeDeck(request, env);
+        if (deckResp) return deckResp;
+      }
+      const agentDoc = await maybeServeAgentDoc(request, env);
+      if (agentDoc) return agentDoc;
+      // Static files, and the SPA shell for its own routes. Assets answer any other address with the SPA
+      // shell too (single-page-application fallback), which would be a blank page: send a real 404 instead.
+      const asset = await env.ASSETS.fetch(request);
+      const route = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, '') : url.pathname;
+      const isShell = (asset.headers.get('content-type') || '').includes('text/html');
+      if (isShell && !SPA_ROUTES.has(route)) return notFoundPage(request);
+      return asset;
+    } catch (err) {
+      console.error('Page error', err);
+      return errorPage(request);
     }
-    if (url.pathname === '/' || url.pathname.startsWith('/d/')) {
-      const deckResp = await maybeServeDeck(request, env);
-      if (deckResp) return deckResp;
-    }
-    const agentDoc = await maybeServeAgentDoc(request, env);
-    if (agentDoc) return agentDoc;
-    // Fallback to static assets (SPA)
-    return env.ASSETS.fetch(request);
   }
 } satisfies ExportedHandler<Env>;
 
@@ -191,16 +205,16 @@ async function maybeServeDeck(request: Request, env: Env): Promise<Response | nu
     rest = 'index.html';
   }
   if (rest === '_meta.json' || rest.includes('..')) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const storageId = await resolveDeckStorageId(env, name);
   if (!storageId) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const key = `d/${storageId}/${rest}`;
   const obj = await env.DECKS.get(key);
   if (!obj) {
-    return json({ error: 'Not found' }, 404);
+    return notFoundPage(request);
   }
   const ct = (obj.httpMetadata && (obj.httpMetadata as any).contentType) || contentTypeFor(rest);
   const headers = new Headers();

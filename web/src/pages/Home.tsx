@@ -147,7 +147,7 @@ export default function Home() {
           <p className="muted">
             The skill is a single package: docs plus a Node CLI. Download the
             folder and drop it into Cursor (or any agent) as <code>slides/</code>
-            . Publishing needs an Availabooks account.{' '}
+            . Publishing needs an AvailaBooks account ($5 a year).{' '}
             <a href="/skills/slides/SKILL.md">Load the skill</a>
             {' · '}
             <a href="/skills/slides/slides.mjs">slides.mjs</a>

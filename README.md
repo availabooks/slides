@@ -116,6 +116,7 @@ The Worker handles:
   - `DELETE /api/decks/:id` — owner only
   - `POST /api/auth/logout` — signs out at the app
   - `GET /sign-in` — redirects to Availabooks sign-in
+  - Any other address that isn't one of the site's pages (`/`, `/upload`, `/decks`, `/pricing`) or files, and any missing deck or deck file: a 404 page, "Sorry, this page can't be found. It may have been moved or deleted, or you may have the wrong address." (`src/worker/pages.ts`). An unexpected error shows a friendly 500 page.
 
 Tests: `npm test` (sign-in gate, origin check, ownership, cookie refresh).
 
