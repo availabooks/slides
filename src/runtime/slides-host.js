@@ -261,7 +261,7 @@
         '<button type="button" class="slides-host-pv-open" title="Open the audience view in another tab">Open slideshow</button>' +
         "</header>" +
         '<section class="slides-host-pv-current" aria-label="Current slide">' +
-        '<div class="slides-host-pv-stage" data-label="Current"></div></section>' +
+        '<button type="button" class="slides-host-pv-stage" data-label="Current" aria-label="Current slide: click for the next one"></button></section>' +
         '<section class="slides-host-pv-prev" aria-label="Previous slide">' +
         '<button type="button" class="slides-host-pv-stage" data-label="Previous" aria-label="Go to previous slide"></button></section>' +
         '<section class="slides-host-pv-next" aria-label="Next slide">' +
@@ -321,6 +321,8 @@
       function render(n) {
         count.textContent = `Slide ${n + 1} of ${slides.length}`;
         place(stages.current, n, "");
+        // Clicking the current slide advances, like clicking a slide in PowerPoint; nothing to do on the last one.
+        stages.current.disabled = n >= slides.length - 1;
         place(stages.next, n + 1, "End of deck");
         place(stages.prev, n - 1, "Start of deck");
         const notes = slideNotes(slides[n]);
@@ -351,6 +353,7 @@
       });
 
       stages.next.addEventListener("click", () => show(index + 1));
+      stages.current.addEventListener("click", () => show(index + 1));
       stages.prev.addEventListener("click", () => show(index - 1));
       el.querySelector(".slides-host-pv-all").addEventListener("click", (e) => openPicker(e.currentTarget));
       el.querySelector(".slides-host-pv-open").addEventListener("click", openAudience);

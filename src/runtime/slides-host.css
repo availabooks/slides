@@ -455,6 +455,13 @@ button.slides-host-pv-stage:not(:disabled):focus-visible .slides-host-thumb {
   transform: translateY(-2px);
 }
 
+/* The current slide keeps its own blue edge; the ring around it still shows it can be clicked. */
+.slides-host-pv-current button.slides-host-pv-stage:not(:disabled):hover .slides-host-thumb,
+.slides-host-pv-current button.slides-host-pv-stage:not(:disabled):focus-visible .slides-host-thumb {
+  border-color: #3b82f6;
+  transform: none;
+}
+
 button.slides-host-pv-stage:not(:disabled):active .slides-host-thumb {
   box-shadow: 0 0 0 3px #bfdbfe;
   transform: scale(0.985);
