@@ -4,6 +4,7 @@ import { getAccountHref, MeContext } from '../App';
 
 const SLIDES_FEATURES = [
   'Publish HTML decks: paste, upload files, or a zip',
+  'Bring in PowerPoint and Google Slides decks, speaker notes included',
   'Permanent public links, or a custom name like /d/your-talk/',
   'Presenter view: your notes, the next and previous slides, and a timer, in sync with the audience tab',
   'A "Follow along on your phone" QR code on the first slide',

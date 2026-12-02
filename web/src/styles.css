@@ -1152,3 +1152,17 @@ main :is(p, li) a:not([class]):visited {
   text-decoration: underline;
   text-underline-offset: 0.15em;
 }
+
+/* A heads-up box (e.g. imported decks keep their shape on phones). */
+.notice {
+  padding: 0.8rem 1rem;
+  border: 1px solid var(--accent-tint);
+  border-left: 4px solid var(--avb-ink);
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--text);
+  line-height: 1.55;
+}
+.notice strong {
+  color: var(--heading);
+}

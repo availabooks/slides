@@ -165,3 +165,14 @@ Both live in the deck runtime (`src/runtime/slides-host.js` + `.css`), so they w
 - **Presenter view:** `P` or the **Presenter** button opens `/d/<name>/?presenter=1#n` in a second tab: current, next and previous slides, speaker notes, a timer and an "All slides" grid. The two tabs stay on the same slide over a `BroadcastChannel` named after the deck path, so it works in the same browser (e.g. presenter tab on the laptop screen, audience tab on the projector). A freshly opened presenter tab asks the audience tab where it is and follows it.
 - **Speaker notes:** `<aside class="notes">` (Reveal.js convention), `.speaker-notes`, `[data-speaker-notes]`, or `data-notes="…"` on the slide. They're always hidden on the audience view.
 - **QR code:** on the first slide only, bottom right, about an eighth of the screen, "Follow along on your phone". It encodes `<origin>/d/<name>/` (served as SVG by `/api/qr/<name>.svg`). Hidden on phone-width screens. Turn it off per deck with `<html data-slides-qr="off">`.
+
+Importing PowerPoint and Google Slides
+--------------------------------------
+
+Upload → **PowerPoint / Google Slides** turns an existing deck into a hosted one, in the browser (`web/src/import/`):
+
+- **PowerPoint:** the person uploads the PDF (File → Save As / Export → PDF) and, optionally, the `.pptx` for its speaker notes. A Worker can't render `.pptx`, so the PDF is the source of the pictures.
+- **Google Slides:** the person pastes a share link (General access: "Anyone with the link"). `GET /api/import/google/<id>.pdf|.pptx` (signed in, `use-slides`) fetches Google's exports for that id only, never an arbitrary URL; a deck that isn't shared gets a 403 that says how to share it.
+- pdf.js (loaded only on import) draws each page as a WebP (JPEG where WebP can't be encoded), stepping the size and quality down until the deck fits the ~10MB upload limit. Each page's text becomes the image's alt text. Notes come from the `.pptx` (`pptxNotes.ts`, hidden slides skipped like the PDF export does); if the slide counts still differ, notes are left out and the page says so.
+- The deck is a normal deck (`index.html` + `slide-NN.webp`, uploaded with `mode=files`), marked `<html data-slides-fit="fixed" data-slides-aspect="…">` and `_meta.json` `layout: "fixed"`. The runtime then keeps each slide's shape on every screen, letterboxed on phones, and sizes previews to that shape. The Upload page warns that such decks won't adapt to phones the way web decks do (they still look fine).
+- The CLI doesn't import (it has no PDF renderer); use the Upload page.

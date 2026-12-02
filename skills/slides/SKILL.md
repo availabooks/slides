@@ -111,6 +111,10 @@ Decks that use `#deck > .slide` (or `.deck > section`) get the host runtime. It 
 </section>
 ```
 
+## PowerPoint and Google Slides
+
+To host an existing PowerPoint or Google Slides deck, send the user to **Upload → PowerPoint / Google Slides** on slides.availabooks.com (the CLI can't convert them). PowerPoint: upload the PDF export, plus the `.pptx` to keep speaker notes. Google Slides: paste a link shared as "Anyone with the link". Imported decks keep their original shape, so on phones they show letterboxed rather than reflowed.
+
 ## Deck viewing
 
 Published decks are public at `https://slides.availabooks.com/d/<id-or-slug>/`. No auth required to view.

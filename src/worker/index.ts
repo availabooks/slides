@@ -44,6 +44,8 @@ type DeckMeta = {
   title: string | null;
   entry: string;
   slug: string | null;
+  /** "fixed": imported from PowerPoint or Google Slides, keeps its shape (letterboxed) on every screen. */
+  layout?: 'fixed' | null;
 };
 
 /** The site's own pages (the SPA's routes). Any other address that isn't a file gets the "can't be found" page. */
@@ -133,6 +135,10 @@ async function accountApi(request: Request, env: Env, url: URL, method: string, 
   if (method === 'GET' && url.pathname === '/api/decks') {
     return await handleListDecks(request, env, account);
   }
+  const google = url.pathname.match(GOOGLE_EXPORT_PATH);
+  if (method === 'GET' && google) {
+    return await googleSlidesExport(google[1], google[2] as 'pdf' | 'pptx');
+  }
   const deckMatch = url.pathname.match(/^\/api\/decks\/([^/]+)$/);
   if (deckMatch) {
     const id = deckMatch[1];
@@ -144,6 +150,52 @@ async function accountApi(request: Request, env: Env, url: URL, method: string, 
 
 const NO_SLIDES_MESSAGE =
   'Slides comes with an AvailaBooks account ($5 a year), for students and instructors. This account does not include it.';
+
+/** `/api/import/google/<presentation id>.pdf|.pptx`: only ids, never URLs, so it can't fetch anything else. */
+const GOOGLE_EXPORT_PATH = /^\/api\/import\/google\/([A-Za-z0-9_-]{20,128})\.(pdf|pptx)$/;
+const GOOGLE_EXPORT_MAX_BYTES = 60 * 1024 * 1024;
+const GOOGLE_EXPORT_TYPES = {
+  pdf: 'application/pdf',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation'
+} as const;
+
+/**
+ * A Google Slides deck's PDF (the slides) or .pptx (for its speaker notes), fetched for the importer, which
+ * can't download from Google itself. Works for decks shared as "Anyone with the link"; Google answers anything
+ * else with a sign-in page, which becomes a 403 that says how to share it.
+ */
+async function googleSlidesExport(id: string, format: 'pdf' | 'pptx'): Promise<Response> {
+  let res: Response;
+  try {
+    res = await fetch(`https://docs.google.com/presentation/d/${id}/export/${format}`, { redirect: 'follow' });
+  } catch {
+    return json({ error: "Couldn't reach Google Slides. Try again in a moment." }, 502);
+  }
+  const type = (res.headers.get('content-type') || '').toLowerCase();
+  if (res.status === 404) {
+    return json({ error: "That Google Slides deck wasn't found. Check the link." }, 404);
+  }
+  if (!res.ok || type.includes('text/html')) {
+    return json(
+      {
+        error:
+          "That Google Slides deck isn't shared. In Google Slides choose Share, set General access to \"Anyone with the link\", then try again. Or use File → Download → PDF and upload the PDF."
+      },
+      403
+    );
+  }
+  const length = Number(res.headers.get('content-length') || 0);
+  if (length > GOOGLE_EXPORT_MAX_BYTES) {
+    return json({ error: 'That deck is too large to import.' }, 413);
+  }
+  const body = await res.arrayBuffer();
+  if (body.byteLength > GOOGLE_EXPORT_MAX_BYTES) {
+    return json({ error: 'That deck is too large to import.' }, 413);
+  }
+  return new Response(body, {
+    headers: { 'Content-Type': GOOGLE_EXPORT_TYPES[format], 'Cache-Control': 'private, no-store' }
+  });
+}
 
 /**
  * Who is signed in, whether they can publish (`canPublish`: the account has use-slides), and where to sign in
@@ -399,7 +451,8 @@ async function handleUpload(request: Request, env: Env, account: Account): Promi
     createdAt: nowIso,
     title: title ?? null,
     entry: 'index.html',
-    slug
+    slug,
+    layout: String(form.get('layout') || '') === 'fixed' ? 'fixed' : null
   };
   await env.DECKS.put(prefix + '_meta.json', JSON.stringify(meta), {
     httpMetadata: { contentType: 'application/json; charset=UTF-8' }
@@ -426,6 +479,7 @@ async function handleListDecks(request: Request, env: Env, account: Account): Pr
     url: string;
     title: string | null;
     createdAt: string;
+    layout: 'fixed' | null;
   }> = [];
   for (const id of deckIds) {
     const meta = await readDeckMeta(env, id);
@@ -435,7 +489,8 @@ async function handleListDecks(request: Request, env: Env, account: Account): Pr
       slug,
       url: shareUrlFor(request, slug || id),
       title: meta?.title ?? null,
-      createdAt: meta?.createdAt ?? ''
+      createdAt: meta?.createdAt ?? '',
+      layout: meta?.layout ?? null
     });
   }
   return json(decks);
@@ -605,7 +660,8 @@ async function readDeckMeta(env: Env, deckId: string): Promise<DeckMeta | null> 
       createdAt: parsed.createdAt ?? '',
       title: parsed.title ?? null,
       entry: parsed.entry || 'index.html',
-      slug: parsed.slug ?? null
+      slug: parsed.slug ?? null,
+      layout: parsed.layout === 'fixed' ? 'fixed' : null
     };
   } catch {
     return null;

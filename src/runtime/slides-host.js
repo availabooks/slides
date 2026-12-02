@@ -4,8 +4,13 @@
   if (document.querySelector("#impress") || typeof window.impress === "function") return;
   if (document.getElementById("slide-num") && document.querySelector(".picker-grid")) return;
 
+  // Previews (picker, presenter view) draw each slide at this size, then scale it down. Decks that declare their
+  // shape (imported PowerPoint / Google Slides: data-slides-aspect="1.7778") get previews of that shape.
+  const DECLARED_ASPECT = parseFloat(document.documentElement.getAttribute("data-slides-aspect") || "");
   const PREVIEW_W = 1280;
-  const PREVIEW_H = 800;
+  const PREVIEW_H = DECLARED_ASPECT > 0.3 && DECLARED_ASPECT < 4 ? Math.round(PREVIEW_W / DECLARED_ASPECT) : 800;
+  document.documentElement.style.setProperty("--slides-host-preview-h", `${PREVIEW_H}px`);
+  document.documentElement.style.setProperty("--slides-host-preview-ratio", `${PREVIEW_W} / ${PREVIEW_H}`);
   /** Speaker notes inside a slide. Hidden on the audience view; shown in presenter view. */
   const NOTES_SELECTOR = "aside.notes, .speaker-notes, [data-speaker-notes]";
   const PRESENTER = new URLSearchParams(location.search).has("presenter");

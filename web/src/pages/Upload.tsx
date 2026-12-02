@@ -1,7 +1,8 @@
 import React, { useContext, useState } from 'react';
 import { MeContext, NoSlidesNotice, signInHref } from '../App';
+import type { ImportSource } from '../import/runImport';
 
-type Mode = 'paste' | 'files' | 'zip';
+type Mode = 'paste' | 'files' | 'zip' | 'import';
 
 export default function Upload() {
   const { me } = useContext(MeContext);
@@ -14,6 +15,12 @@ export default function Upload() {
   const [result, setResult] = useState<{ id: string; slug: string | null; url: string } | null>(
     null
   );
+  const [importFrom, setImportFrom] = useState<'file' | 'google'>('file');
+  const [importPdf, setImportPdf] = useState<File | null>(null);
+  const [importPptx, setImportPptx] = useState<File | null>(null);
+  const [googleUrl, setGoogleUrl] = useState('');
+  const [status, setStatus] = useState<string | null>(null);
+  const [imported, setImported] = useState<{ notesMatched: boolean | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const onSubmit = async (e: React.FormEvent) => {
@@ -21,10 +28,23 @@ export default function Upload() {
     setBusy(true);
     setError(null);
     setResult(null);
+    setImported(null);
     try {
-      const fd = new FormData();
+      let fd = new FormData();
       fd.set('mode', mode);
-      if (mode === 'paste') {
+      let notesMatched: boolean | null = null;
+      if (mode === 'import') {
+        // Loaded only here: it brings pdf.js along.
+        const { buildImport } = await import('../import/runImport');
+        const source: ImportSource =
+          importFrom === 'google'
+            ? { kind: 'google', url: googleUrl }
+            : { kind: 'file', pdf: importPdf, pptx: importPptx };
+        const built = await buildImport(source, setStatus);
+        fd = built.form;
+        notesMatched = built.notesMatched;
+        setStatus(`Uploading ${built.slides} slides…`);
+      } else if (mode === 'paste') {
         fd.set('html', pasteHtml);
       } else if (mode === 'files') {
         if (files) {
@@ -47,10 +67,12 @@ export default function Upload() {
       }
       const data = (await res.json()) as { id: string; slug: string | null; url: string };
       setResult(data);
+      if (mode === 'import') setImported({ notesMatched });
     } catch (err: any) {
       setError(err.message || 'Upload failed');
     } finally {
       setBusy(false);
+      setStatus(null);
     }
   };
 
@@ -78,8 +100,8 @@ export default function Upload() {
     <section className="stack gap-l">
       <h1 className="h1">Upload</h1>
       <p className="muted lead">
-        Paste a full HTML deck, pick files that include index.html, or upload a
-        zip.
+        Paste a full HTML deck, pick files that include index.html, upload a
+        zip, or bring in a PowerPoint or Google Slides deck.
       </p>
       <div className="tabs">
         <button
@@ -102,6 +124,13 @@ export default function Upload() {
           onClick={() => setMode('zip')}
         >
           Zip
+        </button>
+        <button
+          className={`tab ${mode === 'import' ? 'active' : ''}`}
+          type="button"
+          onClick={() => setMode('import')}
+        >
+          PowerPoint / Google Slides
         </button>
       </div>
 
@@ -131,6 +160,81 @@ export default function Upload() {
             onChange={(e) => setZip(e.target.files?.[0] || null)}
           />
         )}
+        {mode === 'import' && (
+          <div className="stack gap-m">
+            <FixedLayoutNotice />
+            <div className="tabs" role="radiogroup" aria-label="Where the slides are">
+              <button
+                className={`tab ${importFrom === 'file' ? 'active' : ''}`}
+                type="button"
+                role="radio"
+                aria-checked={importFrom === 'file'}
+                onClick={() => setImportFrom('file')}
+              >
+                PowerPoint (PDF)
+              </button>
+              <button
+                className={`tab ${importFrom === 'google' ? 'active' : ''}`}
+                type="button"
+                role="radio"
+                aria-checked={importFrom === 'google'}
+                onClick={() => setImportFrom('google')}
+              >
+                Google Slides link
+              </button>
+            </div>
+            {importFrom === 'file' ? (
+              <>
+                <div className="stack gap-xs">
+                  <label className="field-label" htmlFor="import-pdf">
+                    Slides as a PDF
+                  </label>
+                  <input
+                    id="import-pdf"
+                    className="input"
+                    type="file"
+                    accept=".pdf,application/pdf"
+                    onChange={(e) => setImportPdf(e.target.files?.[0] || null)}
+                  />
+                  <div className="muted small">
+                    In PowerPoint, choose File → Save As (or Export) → PDF. In Google Slides, File → Download → PDF.
+                  </div>
+                </div>
+                <div className="stack gap-xs">
+                  <label className="field-label" htmlFor="import-pptx">
+                    The .pptx too (optional, keeps your speaker notes)
+                  </label>
+                  <input
+                    id="import-pptx"
+                    className="input"
+                    type="file"
+                    accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+                    onChange={(e) => setImportPptx(e.target.files?.[0] || null)}
+                  />
+                  <div className="muted small">Notes show up in presenter view, never to your audience.</div>
+                </div>
+              </>
+            ) : (
+              <div className="stack gap-xs">
+                <label className="field-label" htmlFor="import-google">
+                  Google Slides link
+                </label>
+                <input
+                  id="import-google"
+                  className="input"
+                  type="url"
+                  placeholder="https://docs.google.com/presentation/d/…"
+                  value={googleUrl}
+                  onChange={(e) => setGoogleUrl(e.target.value)}
+                />
+                <div className="muted small">
+                  First choose Share in Google Slides and set General access to “Anyone with the link”. Your
+                  speaker notes come along.
+                </div>
+              </div>
+            )}
+          </div>
+        )}
         <div className="stack gap-xs">
           <label className="field-label" htmlFor="deck-slug">
             Custom URL (optional)
@@ -157,9 +261,14 @@ export default function Upload() {
         </div>
         <div>
           <button className="btn" type="submit" disabled={busy}>
-            {busy ? 'Uploading…' : 'Upload'}
+            {busy ? (mode === 'import' ? 'Importing…' : 'Uploading…') : mode === 'import' ? 'Import' : 'Upload'}
           </button>
         </div>
+        {status && (
+          <p className="muted small" role="status">
+            {status}
+          </p>
+        )}
       </form>
       {result && (
         <div className="card">
@@ -169,6 +278,15 @@ export default function Upload() {
               {result.url}
             </a>
           </div>
+          {imported && (
+            <p className="muted small">
+              It keeps its original shape, so on phones it shows letterboxed.
+              {imported.notesMatched === true ? ' Your speaker notes are in presenter view.' : ''}
+              {imported.notesMatched === false
+                ? " Your speaker notes couldn't be matched to the slides (the .pptx and the PDF have different slides), so they were left out."
+                : ''}
+            </p>
+          )}
         </div>
       )}
       {error && <div className="error">{error}</div>}
@@ -183,4 +301,15 @@ function parseError(text: string): string {
   } catch {
     return text;
   }
+}
+
+/** The heads-up for imported decks: they keep their shape instead of adapting to phones. */
+function FixedLayoutNotice() {
+  return (
+    <div className="notice" role="note">
+      <strong>Heads up:</strong> PowerPoint and Google Slides decks keep their original shape. They won't adapt to
+      phone screens the way decks made for the web do. On a phone they'll show smaller, with bars above and below,
+      but they'll still look fine.
+    </div>
+  );
 }
