@@ -70,14 +70,14 @@
     frame.className = "slides-host-frame";
     const scaleWrap = document.createElement("div");
     scaleWrap.className = "slides-host-scale";
-    // Slides usually inherit text color and font from the deck's <body>; copies outside the deck
-    // (presenter view, picker) would otherwise pick up the host UI's colors instead.
-    const deckStyle = getComputedStyle(document.body);
-    scaleWrap.style.color = deckStyle.color;
-    scaleWrap.style.fontFamily = deckStyle.fontFamily;
-    scaleWrap.style.fontSize = deckStyle.fontSize;
-    scaleWrap.style.lineHeight = deckStyle.lineHeight;
-    scaleWrap.style.backgroundColor = deckStyle.backgroundColor;
+    // Slides inherit text color and font from the deck around them; copies outside the deck (presenter
+    // view, picker) would otherwise pick up the host UI's instead.
+    const around = getComputedStyle(slide.parentElement || document.body);
+    scaleWrap.style.color = around.color;
+    scaleWrap.style.fontFamily = around.fontFamily;
+    scaleWrap.style.fontSize = around.fontSize;
+    scaleWrap.style.lineHeight = around.lineHeight;
+    Object.assign(scaleWrap.style, deckBackdrop(slide));
     const clone = slide.cloneNode(true);
     clone.classList.remove("slides-host-active", "active");
     clone.setAttribute("aria-hidden", "true");
@@ -86,6 +86,28 @@
     frame.appendChild(scaleWrap);
     thumb.appendChild(frame);
     return thumb;
+  }
+
+  /**
+   * What shows behind a slide in the deck: the first real background on its way up to <html> (the deck
+   * container, <body> or <html>; a color, gradient or image), else the page's white. Transparent slides show
+   * this, so their copies must too, or a dark deck's thumbnails come out light.
+   */
+  function deckBackdrop(slide) {
+    for (let el = slide.parentElement; el; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      const hasColor = cs.backgroundColor !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor);
+      if (hasColor || cs.backgroundImage !== "none") {
+        return {
+          backgroundColor: cs.backgroundColor,
+          backgroundImage: cs.backgroundImage,
+          backgroundSize: cs.backgroundSize,
+          backgroundPosition: cs.backgroundPosition,
+          backgroundRepeat: cs.backgroundRepeat,
+        };
+      }
+    }
+    return { backgroundColor: "#ffffff" };
   }
 
   function syncThumbScales(scope) {
