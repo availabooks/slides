@@ -23,7 +23,7 @@ export default function Home() {
               Upload a deck
             </Link>
             <Link to="/pricing" className="btn btn-secondary">
-              Guest vs account
+              Pricing
             </Link>
           </div>
         </div>
@@ -89,8 +89,8 @@ export default function Home() {
           <article className="home-feature">
             <h3 className="home-feature-title">Share with a link</h3>
             <p className="muted">
-              Upload once, send <code>/d/…</code>. Guests get a random URL;
-              accounts can pick a name. No inbox-clogging files.
+              Upload once, send <code>/d/…</code>. Get a random URL or pick a
+              name. No inbox-clogging files.
             </p>
           </article>
           <article className="home-feature">
@@ -147,7 +147,7 @@ export default function Home() {
           <p className="muted">
             The skill is a single package: docs plus a Node CLI. Download the
             folder and drop it into Cursor (or any agent) as <code>slides/</code>
-            . Guest publish needs no account.{' '}
+            . Publishing needs an Availabooks account.{' '}
             <a href="/skills/slides/SKILL.md">Load the skill</a>
             {' · '}
             <a href="/skills/slides/slides.mjs">slides.mjs</a>

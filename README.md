@@ -1,48 +1,49 @@
 Slides — Cloudflare Workers app
 ===============================
 
-Free host for AI‑made HTML/CSS/JS presentation decks.
+Free host for AI‑made HTML/CSS/JS presentation decks, at https://slides.availabooks.com.
 
-- Guests and signed‑in users can paste HTML, upload multiple files, or upload a zip to get a permanent public URL `/d/<id>/`
-- Signed‑in users can also pick a custom slug like `/d/welcome/`
-- Links never expire; owners can unpublish
-- Guests: upload → link, no library
-- Signed‑in: passwordless email via WorkOS Magic Auth (custom UI), "My decks" list, unpublish
+- Sign in with your **Availabooks account** (the same one as app.availabooks.com), then paste HTML, upload multiple files, or upload a zip to get a permanent public URL `/d/<id>/`
+- Pick a custom slug like `/d/welcome/`
+- Links never expire; owners can unpublish from "My decks"
+- Anyone can view a published deck
 
 Public source: https://github.com/availabooks/slides
 
 For AI agents
 -------------
 
-Publish with the skill + CLI. An Availabooks account is required (no guest uploads).
+Publish with the skill + CLI. An Availabooks account is required.
 
-- Live skill: https://app.availabooks.com/slides/skills/slides/SKILL.md
-- Live CLI (same package): https://app.availabooks.com/slides/skills/slides/slides.mjs
-- Skill zip: https://app.availabooks.com/slides/skills/slides.zip
-- Discovery file: https://app.availabooks.com/slides/llms.txt
-- Canonical copy: `skills/slides/` (`SKILL.md` + `slides.mjs`), synced from `app/slides/`
+- Live skill: https://slides.availabooks.com/skills/slides/SKILL.md
+- Live CLI (same package): https://slides.availabooks.com/skills/slides/slides.mjs
+- Skill zip: https://slides.availabooks.com/skills/slides.zip
+- Discovery file: https://slides.availabooks.com/llms.txt
+- Source: `skills/slides/` (`SKILL.md` + `slides.mjs`)
 
 ```
-curl -fsSL -o slides.mjs https://app.availabooks.com/slides/skills/slides/slides.mjs
+curl -fsSL -o slides.mjs https://slides.availabooks.com/skills/slides/slides.mjs
 node slides.mjs login
 # finish sign-in in the browser, then:
 node slides.mjs upload deck.html --slug my-talk
 ```
 
-Default `login` opens the browser (no `--email`). Optional headless Magic Auth: `login --email …`. Pass `--host` for non-production; the share URL is on that host. Never call WorkOS — only Availabooks host APIs.
-WorkOS app separation
----------------------
+`login` opens the browser to Availabooks sign-in (the app's CLI sign-in flow, which needs an Availabooks email-and-password account). Pass `--host` for non-production; the share URL is on that host.
 
-- Do NOT reuse any existing Availabooks or Blogger WorkOS application.
-- Create a brand‑new WorkOS application named, for example, “AI Slides Hoster”.
-- Use that app’s credentials exclusively in this project.
-- WorkOS is used only to mint and verify Magic Auth codes. We send our own email via Cloudflare Email Service (not Resend, not WorkOS).
-- In the **AI Slides Hoster** WorkOS project, Magic Auth emails must stay **off**: Emails → Configuration → disable Magic Auth. If this is left on (or you use the Availabooks/Blogger WorkOS app), users get a generic WorkOS email instead of ours.
-- Do not call WorkOS `magic_auth/send` or `send_code`. Create the code with `POST /user_management/magic_auth`, then authenticate with `POST /user_management/authenticate` (`grant_type: urn:workos:oauth:grant-type:magic-auth:code`).
-- Two WorkOS apps for this product:
-  - **Staging** client ID: `client_01M2B1F1C2VS1HFTYA4N9GQJ6K` (local `wrangler dev` via `.dev.vars`)
-  - **Production** client ID: `client_01M2B1JYJQSP6BTSC4YV99QB77` (set in `wrangler.jsonc` `vars`)
-- API keys stay out of git: staging `sk_test_…` in `.dev.vars`; production `sk_…` via `wrangler secret put WORKOS_API_KEY`.
+Sign-in
+-------
+
+Slides uses the same setup as `../inbox-hunt`:
+
+- Availabooks sets its session cookie (`availabooks-session`) on `Domain=availabooks.com`, so the browser also sends it to `slides.availabooks.com`.
+- `src/worker/auth.ts` forwards only that cookie to the app over a service binding (`APP` → `availabooks-pro`), calling `GET /api/auth/me/permissions`. The app answers with the account. If the app can't be reached, writes are refused (503).
+- Any Availabooks account can upload and manage its own decks. LMS (Voshi) sessions count as signed out.
+- Because the cookie is `SameSite=None`, every non-GET `/api/*` request must come with this site's own `Origin`, so another website can't upload or unpublish from a signed-in browser.
+- When the app refreshes an old session, the new cookie is passed back to the browser (or saved by the CLI).
+- Signed-out visitors get links to `https://app.availabooks.com/login?next=…`, which returns them here. `/sign-in` redirects there too.
+- Signing out (`POST /api/auth/logout`) signs out at the app, so it ends the Availabooks session everywhere.
+
+Deploy the Availabooks app first: it provides `/api/auth/me/permissions`.
 
 Production hosting
 ------------------
@@ -56,13 +57,13 @@ Stack
 
 - One Cloudflare Worker with Static Assets (NOT Pages)
 - R2 only for files and metadata — no database
-- WorkOS Magic Auth API for passwordless email (custom UI, no hosted pages)
+- Sign-in through the Availabooks app (service binding `APP`), no auth provider of its own
 - TypeScript, npm
 - Vite SPA in `web/` builds to `dist/`; Worker in `src/worker/`
 - `wrangler.jsonc` sets `assets.directory = dist`, `compatibility_date: 2026-09-12`, `compatibility_flags: ["nodejs_compat"]`
 - Custom domain is configured via Workers Routes/Custom Domains. `wrangler.jsonc` includes:
   - `routes: [{ "pattern": "slides.availabooks.com", "custom_domain": true }]`
-  - `workers_dev: true` (dev convenience; the custom domain is the real entry)
+  - `workers_dev: false` (the session cookie never reaches workers.dev, so nobody could sign in there)
 
 R2 layout
 ---------
@@ -70,7 +71,7 @@ R2 layout
 ```
 d/<deckId>/index.html
 d/<deckId>/...assets...
-d/<deckId>/_meta.json  { id, ownerUserId, createdAt, title, entry, slug }
+d/<deckId>/_meta.json  { id, ownerUserId, createdAt, title, entry, slug }   ownerUserId = Availabooks account id
 users/<userId>/decks/<deckId>  pointer for listing
 slugs/<slug>  pointer to deckId (signed-in custom URLs only)
 ```
@@ -92,48 +93,30 @@ npm run build
 
 Wrangler will create a preview R2 bucket automatically for `dev`. Production uses `deckdrop-decks`; preview uses `deckdrop-decks-dev` (see `wrangler.jsonc`).
 
-3) Secrets (only needed for auth; uploads work without them)
+3) Run locally, next to the Availabooks app
 
-Set the following in your environment. For production, use `wrangler secret put`:
-```
-wrangler secret put WORKOS_API_KEY
-wrangler secret put SESSION_SECRET
-# Optional:
-wrangler secret put EMAIL_LOGO_URL
-```
+Sign-in depends on the Availabooks session cookie, which browsers send only to `*.availabooks.com` over HTTPS. Locally, both Workers run on `local.availabooks.com` (public DNS points it at `127.0.0.1`) on different ports; cookies ignore ports, so the app's cookie reaches Slides too.
 
-`WORKOS_CLIENT_ID` and `EMAIL_FROM` for production are already in `wrangler.jsonc` (`vars`). You do not need a Resend (or any third-party mail) API key.
+| | Address | Start it with |
+|---|---|---|
+| Availabooks app | https://local.availabooks.com:2732 | `cd ../app && npm run dev` |
+| Slides | https://local.availabooks.com:2734 | `npm run build && npm run dev` |
 
-For local `dev`, copy `.dev.vars.example` to `.dev.vars` and use the **staging** WorkOS app:
-```
-WORKOS_API_KEY=<staging sk_test_…>
-WORKOS_CLIENT_ID=client_01M2B1F1C2VS1HFTYA4N9GQJ6K
-SESSION_SECRET=... # any long random string
-EMAIL_FROM="Slides <auth@slides.availabooks.com>"
-# Optional:
-# EMAIL_LOGO_URL=https://slides.availabooks.com/logo.png
-```
+Slides' startup table should show `env.APP (availabooks-pro) … [connected]`. Sign-in checks then go to your **local** app and its local accounts. Use "AvailaBooks account" (email and password) on the local sign-in page; for Google, run `npm run dev -- --tunnel` with `npm run dev:tunnel` in `../app`.
 
-Important: Use credentials from the dedicated AI Slides Hoster WorkOS apps (staging locally, production on deploy), not any other product’s keys. Never commit API keys.
+To use the CLI against local dev, trust the mkcert CA in Node: `NODE_EXTRA_CA_CERTS="$(mkcert -CAROOT)/rootCA.pem" node skills/slides/slides.mjs login --host https://local.availabooks.com:2734`.
 
-4) Run locally
-```
-npm run dev
-```
-
-This starts a local dev server with:
-- Static assets served from `dist/`
-- Worker handling:
-  - `GET /d/:id` and `GET /d/:id/*` — serve from R2 (never `_meta.json`). Custom slugs like `/d/welcome/` resolve via `slugs/<slug>`. HTML decks get a viewport tag if missing plus `/slides-host/` runtime (swipe, `#n` hashes, thumbnail picker) when the markup uses `.slide` / `#deck`.
-  - `POST /api/upload` — multipart (paste|files|zip), optional `slug` for signed-in users, ~10MB limit
-  - `GET /api/me`
-  - `POST /api/auth/magic/start` `{ email }` — WorkOS Magic Auth (returns 503 if `WORKOS_API_KEY` missing)
-  - On magic/start, the Worker calls WorkOS to create a code, then sends a custom branded email via Cloudflare Email Service (`send_email` binding). The code is never returned over HTTP.
-  - `POST /api/auth/magic/verify` `{ email, code }` — WorkOS verifies the code; response JSON `{ session, user }` plus httpOnly `ai_slides_session` cookie (HMAC with `SESSION_SECRET`). CLI and agents use `Authorization: Bearer <session>`.
-  - `POST /api/auth/logout`
-  - `GET /api/decks` — list for signed‑in user
+The Worker handles:
+  - `GET /d/:id` and `GET /d/:id/*` — serve from R2 (never `_meta.json`), public. Custom slugs like `/d/welcome/` resolve via `slugs/<slug>`. HTML decks get a viewport tag if missing plus `/slides-host/` runtime (swipe, `#n` hashes, thumbnail picker) when the markup uses `.slide` / `#deck`.
+  - `GET /api/me` — `{ authenticated, user, loginUrl, appOrigin }`
+  - `POST /api/upload` — multipart (paste|files|zip), optional `slug`, ~10MB limit. Signed in.
+  - `GET /api/decks` — list for the signed‑in account
   - `PATCH /api/decks/:id` `{ slug }` — owner only; set or clear a custom URL
   - `DELETE /api/decks/:id` — owner only
+  - `POST /api/auth/logout` — signs out at the app
+  - `GET /sign-in` — redirects to Availabooks sign-in
+
+Tests: `npm test` (sign-in gate, origin check, ownership, cookie refresh).
 
 Deploy
 ------
@@ -145,13 +128,9 @@ GitHub Actions needs these repository (or org) secrets — same names as `availa
 - `CLOUDFLARE_API_TOKEN` — token with **Edit Cloudflare Workers** on the Availabooks account
 - `CLOUDFLARE_ACCOUNT_ID` — `0bfdb544606ce71a8c67be03fabd48ee`
 
-Worker secrets (`WORKOS_API_KEY`, `SESSION_SECRET`) stay in Cloudflare; a deploy does not rotate them. You can also run the workflow by hand from Actions → Deploy → Run workflow.
-
 First-time account setup (once):
 ```
 wrangler r2 bucket create deckdrop-decks
-wrangler secret put WORKOS_API_KEY
-wrangler secret put SESSION_SECRET
 ```
 
 Manual deploy from a laptop:
@@ -159,19 +138,6 @@ Manual deploy from a laptop:
 npm run build
 npx wrangler deploy
 ```
-
-Production `WORKOS_CLIENT_ID` is `client_01M2B1JYJQSP6BTSC4YV99QB77` via `wrangler.jsonc` vars. `EMAIL_FROM` defaults to `Slides <auth@slides.availabooks.com>`.
-
-Email sending (Cloudflare Email Service)
----------------------------------------
-
-There is no Resend key. Sign-in codes are sent with the Worker `EMAIL` binding.
-
-1. In the Availabooks Cloudflare dashboard: **Compute → Email Service → Email Sending → Onboard Domain**.
-2. Onboard `availabooks.com` (Cloudflare DNS). Cloudflare adds SPF / DKIM / DMARC (and bounce MX on `cf-bounce`).
-3. Sending to arbitrary inboxes is **Email Sending** (Workers Paid). Sending only to addresses you verified in Email Routing is free, but that is not enough for public sign-in.
-4. After DNS settles, `POST /api/auth/magic/start` sends from `auth@slides.availabooks.com`.
-5. Local `wrangler dev` may not deliver real mail unless you use remote email bindings (`wrangler dev --remote` or Wrangler 4 `send_email.remote`). Production deploy is the reliable path.
 
 Attach the custom domain
 ------------------------
@@ -186,6 +152,5 @@ Attach the custom domain
 Notes
 -----
 
-- Deck IDs are short URL‑safe strings. Owners can unpublish (delete) decks they own; guests cannot.
-- Authentication uses WorkOS Magic Auth API with a custom UI — no hosted AuthKit pages are used.
+- Deck IDs are short URL‑safe strings. Owners can unpublish (delete) decks they own.
 - The Worker runs first and falls back to static assets; the SPA uses client‑side routing with single‑page‑application fallback for unknown paths.

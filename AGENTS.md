@@ -1,25 +1,20 @@
-# Slides for agents
+# Slides
 
-**Canonical package lives in the Availabooks app**, not this nested repo:
+The Slides deck host at https://slides.availabooks.com: one Cloudflare Worker (`src/worker/`) with a Vite SPA (`web/`), decks stored in R2.
 
-- Live skill: https://app.availabooks.com/slides/skills/slides/SKILL.md
-- Live CLI: https://app.availabooks.com/slides/skills/slides/slides.mjs
-- Skill zip: https://app.availabooks.com/slides/skills/slides.zip
-- In-app source: `../app/slides/` (`skills/`, `runtime/`, `llms.txt`)
-- Worker routes: `../app/src/slides/`
-- Discovery: https://app.availabooks.com/slides/llms.txt
+The canonical skill and CLI live here in `skills/slides/` (`SKILL.md` + `slides.mjs`), served at `/skills/slides/…`. (The app briefly hosted a copy under `app.availabooks.com/slides`; it was removed.)
 
-This directory is a **legacy standalone host**. Do not sync skill copies here — edit `app/slides/` only.
+## Sign-in
 
-Publishing requires an Availabooks account. Default login opens the browser — do **not** require `--email`.
+People sign in with their **Availabooks account**, the same setup as `../inbox-hunt`. No WorkOS, no session secret here.
 
-```
-curl -fsSL -o slides.mjs https://app.availabooks.com/slides/skills/slides/slides.mjs
-node slides.mjs login
-# finish sign-in in the browser, then:
-node slides.mjs upload deck.html --slug my-talk
-```
+- `src/worker/auth.ts` forwards only the `availabooks-session` cookie (Domain=availabooks.com) over the `APP` service binding to the app's `GET /api/auth/me/permissions`, and passes back a refreshed cookie when the app sends one.
+- Any Availabooks account can publish; LMS (Voshi) sessions can't. Deck viewing (`/d/…`) is public.
+- The cookie is `SameSite=None`, so every non-GET `/api/*` request must carry this site's own `Origin`. The CLI sends it.
+- The CLI signs in through the app's CLI flow (`/api/auth/cli/login` → `/api/auth/cli/exchange`); it learns the app's address from `GET /api/me` (`appOrigin`).
 
-Pass `--host` / `SLIDES_HOST` for local or staging. The printed share URL is on that same host.
+Default `slides login` opens the browser. Pass `--host` / `SLIDES_HOST` for local or staging; the printed share URL is on that same host.
 
-Do not call WorkOS from an agent. Only Availabooks host APIs (`app.availabooks.com` or the `--host` the user gave).
+## Checks
+
+`npm test`, `npm run build` (includes the typecheck). Local dev with real sign-in: `npm run dev` next to `cd ../app && npm run dev` (see README).

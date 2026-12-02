@@ -1,6 +1,5 @@
 import React, { useContext, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { MeContext } from '../App';
+import { MeContext, signInHref } from '../App';
 
 type Mode = 'paste' | 'files' | 'zip';
 
@@ -34,7 +33,7 @@ export default function Upload() {
       } else if (mode === 'zip') {
         if (zip) fd.set('zip', zip);
       }
-      if (me?.authenticated && slug.trim()) {
+      if (slug.trim()) {
         fd.set('slug', slug.trim().toLowerCase());
       }
       const res = await fetch('/api/upload', {
@@ -54,6 +53,17 @@ export default function Upload() {
       setBusy(false);
     }
   };
+
+  if (me && !me.authenticated) {
+    return (
+      <section className="stack gap-l">
+        <h1 className="h1">Upload</h1>
+        <p className="muted lead">
+          <a href={signInHref(me)}>Sign in with your Availabooks account</a> to publish a deck.
+        </p>
+      </section>
+    );
+  }
 
   return (
     <section className="stack gap-l">
@@ -112,38 +122,30 @@ export default function Upload() {
             onChange={(e) => setZip(e.target.files?.[0] || null)}
           />
         )}
-        {me?.authenticated ? (
-          <div className="stack gap-xs">
-            <label className="field-label" htmlFor="deck-slug">
-              Custom URL (optional)
-            </label>
-            <div className="slug-field">
-              <span className="slug-prefix">/d/</span>
-              <input
-                id="deck-slug"
-                className="input"
-                type="text"
-                inputMode="text"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="welcome"
-                value={slug}
-                onChange={(e) => setSlug(e.target.value.toLowerCase())}
-              />
-            </div>
-            <div className="muted small">
-              Letters, numbers, and hyphens. Must start with a letter. Leave
-              blank for a random link.
-            </div>
+        <div className="stack gap-xs">
+          <label className="field-label" htmlFor="deck-slug">
+            Custom URL (optional)
+          </label>
+          <div className="slug-field">
+            <span className="slug-prefix">/d/</span>
+            <input
+              id="deck-slug"
+              className="input"
+              type="text"
+              inputMode="text"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
+              placeholder="welcome"
+              value={slug}
+              onChange={(e) => setSlug(e.target.value.toLowerCase())}
+            />
           </div>
-        ) : (
-          <p className="muted small">
-            Guests get a random link.{' '}
-            <Link to="/sign-in">Sign in</Link> to choose a name like{' '}
-            <code>/d/welcome/</code>. See <Link to="/pricing">pricing</Link>.
-          </p>
-        )}
+          <div className="muted small">
+            Letters, numbers, and hyphens. Must start with a letter. Leave
+            blank for a random link.
+          </div>
+        </div>
         <div>
           <button className="btn" type="submit" disabled={busy}>
             {busy ? 'Uploading…' : 'Upload'}

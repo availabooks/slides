@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { MeContext } from '../App';
+import { MeContext, signInHref } from '../App';
 
 type Deck = {
   id: string;
@@ -47,7 +47,9 @@ export default function Decks() {
     return (
       <section className="stack gap-l">
         <h1 className="h1">My decks</h1>
-        <div className="muted">Sign in to see your deck library.</div>
+        <div className="muted">
+          <a href={signInHref(me)}>Sign in with your Availabooks account</a> to see your deck library.
+        </div>
       </section>
     );
   }

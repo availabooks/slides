@@ -1,6 +1,6 @@
 import React, { useContext } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { MeContext } from '../App';
+import { MeContext, signInHref } from '../App';
 
 export default function Nav() {
   const { me, refresh } = useContext(MeContext);
@@ -36,19 +36,19 @@ export default function Nav() {
               className="material-symbols-outlined menu-button login-button logged-in"
               onClick={onLogout}
               type="button"
-              title="Sign out"
+              title={`Sign out${me.user?.email ? ` (${me.user.email})` : ''}`}
             >
               logout
             </button>
           </>
         ) : (
-          <Link
-            to="/sign-in"
+          <a
+            href={signInHref(me)}
             className="material-symbols-outlined menu-button login-button"
-            title="Sign in"
+            title="Sign in with your Availabooks account"
           >
             person
-          </Link>
+          </a>
         )}
       </nav>
     </header>

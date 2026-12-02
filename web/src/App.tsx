@@ -4,8 +4,15 @@ import Nav from './components/Nav';
 
 export type Me = {
   authenticated: boolean;
-  user: { id: string; email: string } | null;
+  user: { id: string; email: string; name: string } | null;
+  /** Availabooks sign-in, returning here afterward. */
+  loginUrl?: string;
 };
+
+/** Where to send someone to sign in. `/sign-in` redirects to Availabooks sign-in too. */
+export function signInHref(me: Me | null): string {
+  return me?.loginUrl || '/sign-in';
+}
 
 export const MeContext = React.createContext<{
   me: Me | null;
@@ -21,6 +28,7 @@ export default function App() {
     try {
       const res = await fetch('/api/me', { credentials: 'include' });
       const data = (await res.json()) as Me;
+      if (!res.ok && !('authenticated' in data)) throw new Error('me failed');
       setMe(data);
     } catch {
       setMe({ authenticated: false, user: null });

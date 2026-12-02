@@ -17,20 +17,24 @@
       "preview_bucket_name": "deckdrop-decks-dev"
     }
   ],
+  // Served only at slides.availabooks.com, so the Availabooks session cookie (Domain=availabooks.com) reaches it.
+  // workers.dev is off: there the cookie never arrives, so nobody could sign in.
   "routes": [
     {
       "pattern": "slides.availabooks.com",
       "custom_domain": true
     }
   ],
-  "workers_dev": true,
-  "send_email": [
+  "workers_dev": false,
+  // People sign in with their Availabooks account (same setup as inbox-hunt). This private link to the
+  // app Worker lets us ask which account a session cookie belongs to (GET /api/auth/me/permissions).
+  "services": [
     {
-      "name": "EMAIL"
+      "binding": "APP",
+      "service": "availabooks-pro"
     }
   ],
   "vars": {
-    "WORKOS_CLIENT_ID": "client_01M2B1JYJQSP6BTSC4YV99QB77",
-    "EMAIL_FROM": "Slides <auth@slides.availabooks.com>"
+    "APP_ORIGIN": "https://app.availabooks.com"
   }
 }
