@@ -1,5 +1,5 @@
 import React, { useContext, useState } from 'react';
-import { MeContext, signInHref } from '../App';
+import { MeContext, NoSlidesNotice, signInHref } from '../App';
 
 type Mode = 'paste' | 'files' | 'zip';
 
@@ -61,6 +61,15 @@ export default function Upload() {
         <p className="muted lead">
           <a href={signInHref(me)}>Sign in with your Availabooks account</a> to publish a deck.
         </p>
+      </section>
+    );
+  }
+
+  if (me?.authenticated && me.canPublish === false) {
+    return (
+      <section className="stack gap-l">
+        <h1 className="h1">Upload</h1>
+        <NoSlidesNotice me={me} />
       </section>
     );
   }

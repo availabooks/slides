@@ -12,7 +12,13 @@ type AppReply = { status: number; body?: unknown; headers?: Headers } | 'throw';
 
 const samReply: AppReply = {
   status: 200,
-  body: { user: { id: 'user_sam', email: 'sam@example.org', firstName: 'Sam', lastName: 'Slide' }, permissions: [] },
+  body: { user: { id: 'user_sam', email: 'sam@example.org', firstName: 'Sam', lastName: 'Slide' }, permissions: ['use-slides'] },
+};
+
+/** A signed-in account without Slides (a free Google account, or an unpaid one). */
+const noSlidesReply: AppReply = {
+  status: 200,
+  body: { user: { id: 'user_gus', email: 'gus@example.org', firstName: 'Gus', lastName: null }, permissions: ['create-course'] },
 };
 
 /** Just enough of R2 for the deck routes. */
@@ -103,9 +109,14 @@ describe('checkAccount', () => {
     expect(sent.headers.get('cookie')).toBe(SESSION);
   });
 
-  it('lets in any Availabooks account, with no special permission', async () => {
-    const { env } = makeEnv({ status: 200, body: { user: { id: 'u', email: 'rae@example.org' }, permissions: [] } });
-    expect((await checkAccount(req('/'), env)).ok).toBe(true);
+  it('needs the use-slides permission', async () => {
+    const { env } = makeEnv(noSlidesReply);
+    expect(await checkAccount(req('/'), env)).toEqual({
+      ok: false,
+      reason: 'forbidden',
+      account: { id: 'user_gus', email: 'gus@example.org', name: 'Gus' },
+      setCookies: [],
+    });
   });
 
   it('treats 401 and 403 (an LMS session) from the app as signed out', async () => {
@@ -116,7 +127,8 @@ describe('checkAccount', () => {
   });
 
   it('fails closed when the app errors or is unreachable', async () => {
-    for (const reply of [{ status: 500 }, { status: 200, body: { nope: true } }, 'throw'] as AppReply[]) {
+    const noPermissionsList = { status: 200, body: { user: { id: 'u', email: 'a@b.org' } } };
+    for (const reply of [{ status: 500 }, { status: 200, body: { nope: true } }, noPermissionsList, 'throw'] as AppReply[]) {
       const { env } = makeEnv(reply);
       expect(await checkAccount(req('/'), env)).toEqual({ ok: false, reason: 'unavailable' });
     }
@@ -149,6 +161,7 @@ describe('routes', () => {
     const signedIn = (await (await worker.fetch(req('/api/me'), env)).json()) as Record<string, unknown>;
     expect(signedIn).toMatchObject({
       authenticated: true,
+      canPublish: true,
       user: { id: 'user_sam', email: 'sam@example.org', name: 'Sam Slide' },
       appOrigin: APP_ORIGIN,
     });
@@ -174,6 +187,28 @@ describe('routes', () => {
     expect(res.status).toBe(401);
     expect(((await res.json()) as { loginUrl: string }).loginUrl).toContain(`${APP_ORIGIN}/login?next=`);
     expect(decks.store.size).toBe(0);
+  });
+
+  it("refuses accounts without Slides with 403 and a link to what an account includes, storing nothing", async () => {
+    ({ env, decks } = makeEnv(noSlidesReply));
+    const res = await worker.fetch(uploadReq({ mode: 'paste', html: DECK_HTML }), env);
+    expect(res.status).toBe(403);
+    const body = (await res.json()) as { error: string; benefitsUrl: string };
+    expect(body.benefitsUrl).toBe(`${APP_ORIGIN}/benefits`);
+    expect(body.error).toContain('AvailaBooks account');
+    expect(decks.store.size).toBe(0);
+    expect((await worker.fetch(req('/api/decks'), env)).status).toBe(403);
+  });
+
+  it('tells the site a signed-in account without Slides can\'t publish', async () => {
+    ({ env } = makeEnv(noSlidesReply));
+    const me = (await (await worker.fetch(req('/api/me'), env)).json()) as Record<string, unknown>;
+    expect(me).toMatchObject({
+      authenticated: true,
+      canPublish: false,
+      user: { id: 'user_gus', email: 'gus@example.org' },
+      benefitsUrl: `${APP_ORIGIN}/benefits`,
+    });
   });
 
   it('answers 503 when the app is unreachable', async () => {
@@ -205,7 +240,7 @@ describe('routes', () => {
 
   it("lets only the owner rename or unpublish a deck", async () => {
     const { id } = (await (await worker.fetch(uploadReq({ mode: 'paste', html: DECK_HTML }), env)).json()) as { id: string };
-    const other = makeEnv({ status: 200, body: { user: { id: 'user_rae', email: 'rae@example.org' }, permissions: [] } });
+    const other = makeEnv({ status: 200, body: { user: { id: 'user_rae', email: 'rae@example.org' }, permissions: ['use-slides'] } });
     const otherEnv = { ...other.env, DECKS: decks } as unknown as Env;
 
     const patch = { method: 'PATCH', origin: ORIGIN, body: JSON.stringify({ slug: 'stolen' }) };

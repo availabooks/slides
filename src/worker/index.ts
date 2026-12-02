@@ -1,7 +1,7 @@
 /* eslint-disable no-console */
 import { unzipSync } from 'fflate';
 import { lookup as lookupMime } from 'mime-types';
-import { type Account, type AuthEnv, checkAccount, isSameOrigin, loginUrl, signOut } from './auth';
+import { type Account, type AuthEnv, benefitsUrl, checkAccount, isSameOrigin, loginUrl, signOut } from './auth';
 
 export interface Env extends AuthEnv {
   DECKS: R2Bucket;
@@ -85,6 +85,12 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     const auth = await checkAccount(request, env);
     if (!auth.ok) {
       if (auth.reason === 'unavailable') return json({ error: 'Sign-in is unavailable right now. Try again soon.' }, 503);
+      if (auth.reason === 'forbidden') {
+        return withCookies(
+          json({ error: NO_SLIDES_MESSAGE, benefitsUrl: benefitsUrl(env) }, 403),
+          auth.setCookies
+        );
+      }
       return json(
         { error: 'Sign in with your Availabooks account', loginUrl: loginUrl(env, `${url.origin}/upload`) },
         401
@@ -117,18 +123,27 @@ async function accountApi(request: Request, env: Env, url: URL, method: string, 
   return json({ error: 'Not found' }, 404);
 }
 
-/** Who is signed in, plus where to sign in (the CLI also reads `appOrigin` from here). */
+const NO_SLIDES_MESSAGE =
+  'Slides comes with an AvailaBooks account ($5 a year), for students and instructors. This account does not include it.';
+
+/**
+ * Who is signed in, whether they can publish (`canPublish`: the account has use-slides), and where to sign in
+ * or read what an account includes (the CLI also reads `appOrigin` from here).
+ */
 async function handleMe(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
   const auth = await checkAccount(request, env);
+  const signedIn = auth.ok || auth.reason === 'forbidden';
   const body = {
-    authenticated: auth.ok,
-    user: auth.ok ? auth.account : null,
+    authenticated: signedIn,
+    canPublish: auth.ok,
+    user: auth.ok || auth.reason === 'forbidden' ? auth.account : null,
     loginUrl: loginUrl(env, `${url.origin}/decks`),
+    benefitsUrl: benefitsUrl(env),
     appOrigin: env.APP_ORIGIN,
     ...(!auth.ok && auth.reason === 'unavailable' ? { error: 'Sign-in is unavailable right now' } : {})
   };
-  return withCookies(json(body), auth.ok ? auth.setCookies : []);
+  return withCookies(json(body), auth.ok || auth.reason === 'forbidden' ? auth.setCookies : []);
 }
 
 function withCookies(response: Response, setCookies: string[]): Response {

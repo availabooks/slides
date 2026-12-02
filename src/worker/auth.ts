@@ -2,9 +2,13 @@
 //
 // People sign in at app.availabooks.com. The session cookie is set on Domain=availabooks.com, so it also
 // reaches slides.availabooks.com. We forward only that cookie to the app (over the APP service binding)
-// and ask which account it belongs to. Any Availabooks account can publish; LMS (Voshi) sessions can't.
+// and ask which account it belongs to and what it may do. Publishing needs the app-wide `use-slides`
+// permission, which comes with every paid-up AvailaBooks account (student or instructor); LMS (Voshi)
+// sessions count as signed out.
 
 export const SESSION_COOKIE = 'availabooks-session';
+/** The app-wide permission Slides needs (GET /api/auth/me/permissions). */
+export const SLIDES_PERMISSION = 'use-slides';
 
 export type AuthEnv = {
   /** Private link to the Availabooks app Worker (availabooks-pro). */
@@ -19,6 +23,8 @@ export type AuthResult =
   /** `setCookies`: a refreshed session cookie from the app, to pass on to the client. */
   | { ok: true; account: Account; setCookies: string[] }
   | { ok: false; reason: 'signed-out' }
+  /** Signed in, but the account doesn't have Slides (a free Google account, or unpaid). */
+  | { ok: false; reason: 'forbidden'; account: Account; setCookies: string[] }
   | { ok: false; reason: 'unavailable' };
 
 /** Just the session cookie(s) from a Cookie header, so nothing else about the visitor is forwarded. */
@@ -49,16 +55,19 @@ export async function checkAccount(request: Request, env: AuthEnv): Promise<Auth
 
   const body = (await response.json().catch(() => null)) as {
     user?: { id?: string; email?: string; firstName?: string | null; lastName?: string | null };
+    permissions?: unknown;
   } | null;
   const user = body?.user;
-  if (!user?.id) return { ok: false, reason: 'unavailable' };
+  if (!user?.id || !Array.isArray(body?.permissions)) return { ok: false, reason: 'unavailable' };
 
   const email = user.email ?? '';
   const name = [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || email || user.id;
   // Signed sessions slide forward: when one is old, the app answers with a fresh cookie (Domain=availabooks.com).
   // Pass it on, or someone who only uses Slides would be signed out when the old one expires.
   const setCookies = refreshedSessionCookies(response);
-  return { ok: true, account: { id: user.id, email, name }, setCookies };
+  const account = { id: user.id, email, name };
+  if (!body.permissions.includes(SLIDES_PERMISSION)) return { ok: false, reason: 'forbidden', account, setCookies };
+  return { ok: true, account, setCookies };
 }
 
 /** Signs out at the app (which clears the shared cookie), passing its Set-Cookie headers back. */
@@ -82,6 +91,11 @@ export async function signOut(request: Request, env: AuthEnv): Promise<string[]>
 
 function refreshedSessionCookies(response: Response): string[] {
   return response.headers.getSetCookie().filter((c) => c.startsWith(`${SESSION_COOKIE}=`));
+}
+
+/** The app's page on what an account includes (Slides comes with an AvailaBooks account). */
+export function benefitsUrl(env: AuthEnv): string {
+  return `${env.APP_ORIGIN}/benefits`;
 }
 
 /** Availabooks sign-in, coming back to `returnTo` afterward (the app accepts any *.availabooks.com address). */

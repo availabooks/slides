@@ -35,7 +35,7 @@ Do **not** invent other endpoints. Call only `slides.availabooks.com` for decks 
 
 ## Auth required
 
-Every upload needs an Availabooks account session (the `availabooks-session` cookie, the same one app.availabooks.com uses).
+Every upload needs an AvailaBooks account session (the `availabooks-session` cookie, the same one app.availabooks.com uses). Slides comes with an AvailaBooks account ($5 a year), for students and instructors; a free Google account doesn't include it.
 
 ```bash
 curl -fsSL -o slides.mjs https://slides.availabooks.com/skills/slides/slides.mjs
@@ -91,7 +91,7 @@ Same `Cookie` and `Origin` headers as upload.
 | --- | --- |
 | 400 | Missing `html` / files / zip, invalid `mode`, invalid `slug`, or no `index.html` |
 | 401 | Not signed in, or the session expired (run `slides login`) |
-| 403 | Wrong `Origin`, or not the deck owner |
+| 403 | Wrong `Origin`, not the deck owner, or the account doesn't include Slides (the reply has `benefitsUrl`; tell the user, don't retry) |
 | 409 | Custom slug already taken |
 | 413 | Upload larger than ~10MB |
 | 503 | Sign-in is unavailable right now; try again |

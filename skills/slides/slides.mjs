@@ -357,6 +357,9 @@ function failure(res, json, fallback) {
   if (res.status === 401) {
     return "Not signed in, or your session expired. Run: slides login";
   }
+  if (res.status === 403 && json?.benefitsUrl) {
+    return `${json.error}\nSee ${json.benefitsUrl}`;
+  }
   return json?.error || `${fallback} (${res.status}).`;
 }
 

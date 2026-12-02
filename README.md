@@ -1,9 +1,9 @@
 Slides — Cloudflare Workers app
 ===============================
 
-Free host for AI‑made HTML/CSS/JS presentation decks, at https://slides.availabooks.com.
+Host for AI‑made HTML/CSS/JS presentation decks, at https://slides.availabooks.com. Part of the AvailaBooks account ($5 a year), for students and instructors.
 
-- Sign in with your **Availabooks account** (the same one as app.availabooks.com), then paste HTML, upload multiple files, or upload a zip to get a permanent public URL `/d/<id>/`
+- Sign in with your **AvailaBooks account** (the same one as app.availabooks.com; Slides comes with it), then paste HTML, upload multiple files, or upload a zip to get a permanent public URL `/d/<id>/`
 - Pick a custom slug like `/d/welcome/`
 - Links never expire; owners can unpublish from "My decks"
 - Anyone can view a published deck
@@ -37,7 +37,7 @@ Slides uses the same setup as `../inbox-hunt`:
 
 - Availabooks sets its session cookie (`availabooks-session`) on `Domain=availabooks.com`, so the browser also sends it to `slides.availabooks.com`.
 - `src/worker/auth.ts` forwards only that cookie to the app over a service binding (`APP` → `availabooks-pro`), calling `GET /api/auth/me/permissions`. The app answers with the account. If the app can't be reached, writes are refused (503).
-- Any Availabooks account can upload and manage its own decks. LMS (Voshi) sessions count as signed out.
+- Publishing needs the app-wide **`use-slides`** permission, the way inbox-hunt needs `run-email-storm`. The app gives it to every paid-up AvailaBooks account, student or instructor (and to superusers); free Google accounts don't have it unless it's granted by hand (`node scripts/grant-permission.js <user id> use-slides --remote` in `../app`). Signed in without it: 403 with a link to `app.availabooks.com/benefits`, and the site says so. LMS (Voshi) sessions count as signed out.
 - Because the cookie is `SameSite=None`, every non-GET `/api/*` request must come with this site's own `Origin`, so another website can't upload or unpublish from a signed-in browser.
 - When the app refreshes an old session, the new cookie is passed back to the browser (or saved by the CLI).
 - Signed-out visitors get links to `https://app.availabooks.com/login?next=…`, which returns them here. `/sign-in` redirects there too.
@@ -108,7 +108,7 @@ To use the CLI against local dev, trust the mkcert CA in Node: `NODE_EXTRA_CA_CE
 
 The Worker handles:
   - `GET /d/:id` and `GET /d/:id/*` — serve from R2 (never `_meta.json`), public. Custom slugs like `/d/welcome/` resolve via `slugs/<slug>`. HTML decks get a viewport tag if missing plus `/slides-host/` runtime (swipe, `#n` hashes, thumbnail picker) when the markup uses `.slide` / `#deck`.
-  - `GET /api/me` — `{ authenticated, user, loginUrl, appOrigin }`
+  - `GET /api/me` — `{ authenticated, canPublish, user, loginUrl, benefitsUrl, appOrigin }`
   - `POST /api/upload` — multipart (paste|files|zip), optional `slug`, ~10MB limit. Signed in.
   - `GET /api/decks` — list for the signed‑in account
   - `PATCH /api/decks/:id` `{ slug }` — owner only; set or clear a custom URL

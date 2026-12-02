@@ -8,13 +8,14 @@ export default function Pricing() {
     <section className="stack gap-l">
       <h1 className="h1">Pricing</h1>
       <p className="muted lead">
-        Hosting is free. Publishing needs an Availabooks account, the same one
-        you use at app.availabooks.com. Anyone can view a published deck.
+        Slides comes with an AvailaBooks account ($5 a year), the same one you
+        use at app.availabooks.com, for students and instructors alike. Anyone
+        can view a published deck.
       </p>
       <div className="pricing-grid">
         <article className="card pricing-card pricing-card-featured">
-          <h2 className="h2">Availabooks account</h2>
-          <p className="muted">Free hosting, with control over your decks.</p>
+          <h2 className="h2">AvailaBooks account</h2>
+          <p className="muted">$5 a year. Slides is included.</p>
           <ul className="list">
             <li>Paste HTML, upload files, or a zip</li>
             <li>Permanent public links that never expire</li>
@@ -30,6 +31,11 @@ export default function Pricing() {
               Sign in with Availabooks
             </a>
           )}
+          <p className="muted small">
+            <a href={me?.benefitsUrl || 'https://app.availabooks.com/benefits'}>
+              Everything an AvailaBooks account includes
+            </a>
+          </p>
         </article>
       </div>
     </section>

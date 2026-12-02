@@ -1,6 +1,6 @@
 # Slides
 
-> Host for AI-made HTML/CSS/JS presentation decks. An Availabooks account is required to publish. Published decks are public.
+> Host for AI-made HTML/CSS/JS presentation decks. Publishing needs an AvailaBooks account ($5 a year; Slides is included for students and instructors). Published decks are public.
 
 Production: https://slides.availabooks.com
 

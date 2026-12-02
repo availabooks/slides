@@ -1,5 +1,5 @@
 import React, { useContext, useEffect, useState } from 'react';
-import { MeContext, signInHref } from '../App';
+import { MeContext, NoSlidesNotice, signInHref } from '../App';
 
 type Deck = {
   id: string;
@@ -27,8 +27,8 @@ export default function Decks() {
   };
 
   useEffect(() => {
-    if (me?.authenticated) void load();
-  }, [me?.authenticated]);
+    if (me?.authenticated && me.canPublish !== false) void load();
+  }, [me?.authenticated, me?.canPublish]);
 
   const unpublish = async (id: string) => {
     if (!confirm('Unpublish this deck? This deletes the files.')) return;
@@ -50,6 +50,15 @@ export default function Decks() {
         <div className="muted">
           <a href={signInHref(me)}>Sign in with your Availabooks account</a> to see your deck library.
         </div>
+      </section>
+    );
+  }
+
+  if (me.canPublish === false) {
+    return (
+      <section className="stack gap-l">
+        <h1 className="h1">My decks</h1>
+        <NoSlidesNotice me={me} />
       </section>
     );
   }
