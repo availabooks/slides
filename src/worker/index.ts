@@ -1,6 +1,7 @@
 /* eslint-disable no-console */
 import { unzipSync } from 'fflate';
 import { lookup as lookupMime } from 'mime-types';
+import qrcode from 'qrcode-generator';
 import { type Account, type AuthEnv, benefitsUrl, checkAccount, isSameOrigin, loginUrl, signOut } from './auth';
 
 export interface Env extends AuthEnv {
@@ -77,6 +78,10 @@ async function handleApi(request: Request, env: Env): Promise<Response> {
     if (method === 'GET' && url.pathname === '/api/me') {
       return await handleMe(request, env);
     }
+    const qrMatch = url.pathname.match(/^\/api\/qr\/([A-Za-z0-9_-]{2,48})\.svg$/);
+    if ((method === 'GET' || method === 'HEAD') && qrMatch) {
+      return deckQrCode(request, qrMatch[1]);
+    }
     if (method === 'POST' && url.pathname === '/api/auth/logout') {
       const setCookies = await signOut(request, env);
       return withCookies(new Response(null, { status: 204 }), setCookies);
@@ -146,6 +151,26 @@ async function handleMe(request: Request, env: Env): Promise<Response> {
   return withCookies(json(body), auth.ok || auth.reason === 'forbidden' ? auth.setCookies : []);
 }
 
+/**
+ * A QR code (SVG) for one of this site's own deck links, `<origin>/d/<name>/`. The deck runtime shows it
+ * on the first slide ("Follow along on your phone"). Only deck links on this host, so it can't be used
+ * to make QR codes for arbitrary URLs.
+ */
+function deckQrCode(request: Request, name: string): Response {
+  const qr = qrcode(0, 'M');
+  qr.addData(deckUrlFor(request, name), 'Byte');
+  qr.make();
+  const svg = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
+  return new Response(svg, {
+    headers: { 'Content-Type': 'image/svg+xml; charset=UTF-8', 'Cache-Control': 'public, max-age=86400' }
+  });
+}
+
+/** The absolute public link to a deck on this host (also on local dev, so phones can scan it). */
+function deckUrlFor(request: Request, name: string): string {
+  return `${new URL(request.url).origin}/d/${name}/`;
+}
+
 function withCookies(response: Response, setCookies: string[]): Response {
   if (!setCookies.length) return response;
   const headers = new Headers(response.headers);
@@ -207,7 +232,9 @@ const SLIDES_HOST_CRITICAL_CSS =
   '.slides-host-hint{position:fixed;bottom:max(1.35rem,env(safe-area-inset-bottom));left:max(1.1rem,env(safe-area-inset-left));z-index:39;margin:0;font:.78rem/1.3 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:rgba(100,116,139,.95);pointer-events:none}' +
   '.slides-host-num{position:fixed;bottom:max(1.3rem,env(safe-area-inset-bottom));right:max(1.1rem,env(safe-area-inset-right));z-index:41;border:0;background:rgba(248,250,252,.88);font:600 .85rem/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-variant-numeric:tabular-nums;color:#334155;cursor:pointer;min-height:2.5rem;padding:.4rem .7rem;border-radius:8px}' +
   '.slides-host-picker{position:fixed;inset:0;z-index:50;display:none}' +
-  '.slides-host-picker.open{display:flex}';
+  '.slides-host-picker.open{display:flex}' +
+  'aside.notes,.speaker-notes,[data-speaker-notes]{display:none!important}' +
+  'html.slides-host-presenter-mode .slides-host-root{display:none!important}';
 
 function enhanceDeckHtml(html: string): string {
   if (/\/slides-host\/slides-host\.js/i.test(html)) return html;

@@ -6,6 +6,11 @@
 
   const PREVIEW_W = 1280;
   const PREVIEW_H = 800;
+  /** Speaker notes inside a slide. Hidden on the audience view; shown in presenter view. */
+  const NOTES_SELECTOR = "aside.notes, .speaker-notes, [data-speaker-notes]";
+  const PRESENTER = new URLSearchParams(location.search).has("presenter");
+  /** `/d/<id-or-slug>/…`: the deck's public name, for the follow-along QR code. */
+  const DECK_NAME = (location.pathname.match(/^\/d\/([A-Za-z0-9_-]{2,48})(?:\/|$)/) || [])[1] || null;
 
   function findSlides() {
     const scoped = document.querySelectorAll("#deck > .slide, .deck > .slide, [data-slides] > .slide");
@@ -28,9 +33,26 @@
   }
 
   function slideTitle(slide) {
-    const heading = slide.querySelector("h1, h2, h3, [data-slide-title]");
-    const text = (heading?.textContent || slide.textContent || "Slide").replace(/\s+/g, " ").trim();
+    const copy = slide.cloneNode(true);
+    copy.querySelectorAll(NOTES_SELECTOR).forEach((el) => el.remove());
+    const heading = copy.querySelector("h1, h2, h3, [data-slide-title]");
+    const text = (heading?.textContent || copy.textContent || "Slide").replace(/\s+/g, " ").trim();
     return text.length > 42 ? `${text.slice(0, 40)}…` : text || "Slide";
+  }
+
+  /** The slide's speaker notes as nodes: `data-notes="…"` text, or the contents of a notes element. */
+  function slideNotes(slide) {
+    const attr = slide.getAttribute("data-notes");
+    if (attr && attr.trim()) {
+      const p = document.createElement("p");
+      p.textContent = attr.trim();
+      return [p];
+    }
+    const nodes = [];
+    slide.querySelectorAll(NOTES_SELECTOR).forEach((el) => {
+      el.childNodes.forEach((child) => nodes.push(child.cloneNode(true)));
+    });
+    return nodes;
   }
 
   function parseHash() {
@@ -38,6 +60,43 @@
     if (!raw || raw.startsWith("/")) return null;
     const n = parseInt(raw, 10);
     return Number.isFinite(n) ? n : null;
+  }
+
+  /** A scaled, non-interactive copy of a slide (used by the picker and presenter view). */
+  function makeThumb(slide) {
+    const thumb = document.createElement("div");
+    thumb.className = "slides-host-thumb";
+    const frame = document.createElement("div");
+    frame.className = "slides-host-frame";
+    const scaleWrap = document.createElement("div");
+    scaleWrap.className = "slides-host-scale";
+    // Slides usually inherit text color and font from the deck's <body>; copies outside the deck
+    // (presenter view, picker) would otherwise pick up the host UI's colors instead.
+    const deckStyle = getComputedStyle(document.body);
+    scaleWrap.style.color = deckStyle.color;
+    scaleWrap.style.fontFamily = deckStyle.fontFamily;
+    scaleWrap.style.fontSize = deckStyle.fontSize;
+    scaleWrap.style.lineHeight = deckStyle.lineHeight;
+    scaleWrap.style.backgroundColor = deckStyle.backgroundColor;
+    const clone = slide.cloneNode(true);
+    clone.classList.remove("slides-host-active", "active");
+    clone.setAttribute("aria-hidden", "true");
+    clone.setAttribute("inert", "");
+    scaleWrap.appendChild(clone);
+    frame.appendChild(scaleWrap);
+    thumb.appendChild(frame);
+    return thumb;
+  }
+
+  function syncThumbScales(scope) {
+    scope.querySelectorAll(".slides-host-thumb").forEach((thumb) => {
+      const scaleWrap = thumb.querySelector(".slides-host-scale");
+      if (!scaleWrap) return;
+      const width = thumb.clientWidth || 160;
+      const height = thumb.clientHeight || (width * PREVIEW_H) / PREVIEW_W;
+      const scale = Math.min(width / PREVIEW_W, height / PREVIEW_H);
+      scaleWrap.style.transform = `scale(${scale})`;
+    });
   }
 
   function boot() {
@@ -48,18 +107,24 @@
     const root = found.root;
     root.classList.add("slides-host-root");
     document.documentElement.classList.add("slides-host-on");
+    if (PRESENTER) document.documentElement.classList.add("slides-host-presenter-mode");
     slides.forEach((slide) => slide.setAttribute("data-slides-host-slide", ""));
+
+    // Presenter view and the audience view (same deck, same browser) keep each other on the same slide.
+    const channel =
+      typeof BroadcastChannel === "function" ? new BroadcastChannel(`slides-host:${location.pathname}`) : null;
 
     const nav = document.createElement("nav");
     nav.className = "slides-host-nav";
     nav.setAttribute("aria-label", "Slide controls");
     nav.innerHTML =
       '<button type="button" data-slides-prev aria-label="Previous slide">←</button>' +
-      '<button type="button" data-slides-next aria-label="Next slide">→</button>';
+      '<button type="button" data-slides-next aria-label="Next slide">→</button>' +
+      '<button type="button" data-slides-presenter aria-label="Open presenter view" title="Presenter view (P)">Presenter</button>';
 
     const hint = document.createElement("p");
     hint.className = "slides-host-hint";
-    hint.textContent = "← → · space · swipe · #";
+    hint.textContent = "← → · space · swipe · # · P presenter";
 
     const numBtn = document.createElement("button");
     numBtn.type = "button";
@@ -82,40 +147,199 @@
       '<div class="slides-host-picker-grid"></div>' +
       "</div>";
 
-    document.body.append(nav, hint, numBtn, picker);
+    const qr = buildQr();
+    const presenter = PRESENTER ? buildPresenter() : null;
+
+    if (presenter) {
+      document.body.append(presenter.el, picker);
+    } else {
+      document.body.append(nav, hint, numBtn, picker);
+      if (qr) document.body.append(qr);
+    }
 
     const pickerGrid = picker.querySelector(".slides-host-picker-grid");
     const pickerClose = picker.querySelector(".slides-host-picker-close");
     let index = 0;
     let pickerBuilt = false;
+    let pickerOpener = null;
     const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
     function updateHash(i) {
       const next = `#${i + 1}`;
       if (location.hash !== next) {
-        history.replaceState(null, "", next);
+        history.replaceState(null, "", `${location.pathname}${location.search}${next}`);
       }
     }
 
-    function show(nextIndex, fromUser) {
-      const next = ((nextIndex % slides.length) + slides.length) % slides.length;
+    /**
+     * Shows slide `nextIndex`. `hash`: update the URL. `broadcast`: tell the other view (off when the
+     * change came from it, so the two windows don't echo forever).
+     */
+    function show(nextIndex, opts) {
+      const options = Object.assign({ hash: true, broadcast: true }, opts);
+      const next = presenter
+        ? Math.min(Math.max(nextIndex, 0), slides.length - 1)
+        : ((nextIndex % slides.length) + slides.length) % slides.length;
       slides.forEach((slide, n) => {
         slide.classList.toggle("slides-host-active", n === next);
       });
       index = next;
       numBtn.textContent = `${index + 1} / ${slides.length}`;
-      if (fromUser !== false) updateHash(index);
+      if (qr) qr.hidden = index !== 0;
+      if (presenter) presenter.render(index);
+      if (options.hash) updateHash(index);
+      if (options.broadcast && channel) channel.postMessage({ type: presenter ? "goto" : "state", index });
     }
 
-    function syncThumbScales() {
-      pickerGrid.querySelectorAll(".slides-host-thumb").forEach((thumb) => {
-        const scaleWrap = thumb.querySelector(".slides-host-scale");
-        if (!scaleWrap) return;
-        const width = thumb.clientWidth || 160;
-        const height = thumb.clientHeight || (width * PREVIEW_H) / PREVIEW_W;
-        const scale = Math.min(width / PREVIEW_W, height / PREVIEW_H);
-        scaleWrap.style.transform = `scale(${scale})`;
+    if (channel) {
+      channel.addEventListener("message", (e) => {
+        const msg = e.data || {};
+        if (msg.type === "hello" && !presenter) {
+          channel.postMessage({ type: "state", index });
+          return;
+        }
+        if ((msg.type === "goto" || msg.type === "state") && Number.isInteger(msg.index)) {
+          if (msg.index >= 0 && msg.index < slides.length && msg.index !== index) {
+            show(msg.index, { broadcast: false });
+          }
+        }
       });
+    }
+
+    function buildQr() {
+      if (PRESENTER || !DECK_NAME) return null;
+      if (document.documentElement.getAttribute("data-slides-qr") === "off") return null;
+      const box = document.createElement("figure");
+      box.className = "slides-host-qr";
+      box.hidden = true;
+      const img = document.createElement("img");
+      img.src = `/api/qr/${DECK_NAME}.svg`;
+      img.alt = `QR code: ${location.origin}/d/${DECK_NAME}/`;
+      img.width = 256;
+      img.height = 256;
+      const caption = document.createElement("figcaption");
+      caption.textContent = "Follow along on your phone";
+      box.append(img, caption);
+      return box;
+    }
+
+    function buildPresenter() {
+      const el = document.createElement("div");
+      el.className = "slides-host-presenter";
+      el.innerHTML =
+        '<header class="slides-host-pv-bar">' +
+        '<h1 class="slides-host-pv-title"></h1>' +
+        '<span class="slides-host-pv-count" aria-live="polite"></span>' +
+        '<button type="button" class="slides-host-pv-timer" title="Click to restart the timer">00:00</button>' +
+        '<button type="button" class="slides-host-pv-all" title="All slides (G)">All slides</button>' +
+        "</header>" +
+        '<section class="slides-host-pv-current" aria-label="Current slide">' +
+        '<h2 class="slides-host-pv-label">Current</h2><div class="slides-host-pv-stage"></div></section>' +
+        '<section class="slides-host-pv-next" aria-label="Next slide">' +
+        '<h2 class="slides-host-pv-label">Next</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to next slide"></button></section>' +
+        '<section class="slides-host-pv-prev" aria-label="Previous slide">' +
+        '<h2 class="slides-host-pv-label">Previous</h2><button type="button" class="slides-host-pv-stage" aria-label="Go to previous slide"></button></section>' +
+        '<section class="slides-host-pv-notes" aria-label="Speaker notes">' +
+        '<h2 class="slides-host-pv-label">Notes</h2><div class="slides-host-pv-notes-body"></div></section>' +
+        '<nav class="slides-host-pv-controls" aria-label="Slide controls">' +
+        '<button type="button" data-pv-prev>← Previous</button>' +
+        '<button type="button" data-pv-next>Next →</button>' +
+        "</nav>";
+
+      el.querySelector(".slides-host-pv-title").textContent = document.title || "Presenter view";
+      document.title = `Presenter · ${document.title || "Slides"}`;
+      const count = el.querySelector(".slides-host-pv-count");
+      const notesBody = el.querySelector(".slides-host-pv-notes-body");
+      const stages = {
+        current: el.querySelector(".slides-host-pv-current .slides-host-pv-stage"),
+        next: el.querySelector(".slides-host-pv-next .slides-host-pv-stage"),
+        prev: el.querySelector(".slides-host-pv-prev .slides-host-pv-stage"),
+      };
+      const thumbs = slides.map(() => null);
+      const thumbFor = (n) => (thumbs[n] = thumbs[n] || makeThumb(slides[n]));
+
+      /** Fits a 16:10 preview inside its stage. */
+      function fit(stage) {
+        const thumb = stage.querySelector(".slides-host-thumb");
+        if (!thumb) return;
+        const w = stage.clientWidth;
+        const h = stage.clientHeight;
+        const scale = Math.min(w / PREVIEW_W, h / PREVIEW_H);
+        thumb.style.width = `${Math.floor(PREVIEW_W * scale)}px`;
+        thumb.style.height = `${Math.floor(PREVIEW_H * scale)}px`;
+        syncThumbScales(stage);
+      }
+      const fitAll = () => Object.values(stages).forEach(fit);
+
+      function place(stage, n, emptyText) {
+        stage.replaceChildren();
+        const has = n >= 0 && n < slides.length;
+        if (stage.tagName === "BUTTON") stage.disabled = !has;
+        if (has) {
+          // Each copy can live in only one place; the same slide never shows twice at once.
+          stage.appendChild(thumbFor(n));
+        } else {
+          const empty = document.createElement("p");
+          empty.className = "slides-host-pv-empty";
+          empty.textContent = emptyText;
+          stage.appendChild(empty);
+        }
+        fit(stage);
+      }
+
+      function render(n) {
+        count.textContent = `Slide ${n + 1} of ${slides.length}`;
+        place(stages.current, n, "");
+        place(stages.next, n + 1, "End of deck");
+        place(stages.prev, n - 1, "Start of deck");
+        const notes = slideNotes(slides[n]);
+        if (notes.length) {
+          notesBody.replaceChildren(...notes);
+        } else {
+          const none = document.createElement("p");
+          none.className = "slides-host-pv-empty";
+          none.textContent = "No notes for this slide.";
+          notesBody.replaceChildren(none);
+        }
+        notesBody.scrollTop = 0;
+      }
+
+      const timer = el.querySelector(".slides-host-pv-timer");
+      let started = Date.now();
+      const tick = () => {
+        const s = Math.floor((Date.now() - started) / 1000);
+        const hh = Math.floor(s / 3600);
+        const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+        const ss = String(s % 60).padStart(2, "0");
+        timer.textContent = hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+      };
+      setInterval(tick, 1000);
+      timer.addEventListener("click", () => {
+        started = Date.now();
+        tick();
+      });
+
+      el.querySelector("[data-pv-prev]").addEventListener("click", () => show(index - 1));
+      el.querySelector("[data-pv-next]").addEventListener("click", () => show(index + 1));
+      stages.next.addEventListener("click", () => show(index + 1));
+      stages.prev.addEventListener("click", () => show(index - 1));
+      el.querySelector(".slides-host-pv-all").addEventListener("click", (e) => openPicker(e.currentTarget));
+
+      if (typeof ResizeObserver === "function") {
+        const ro = new ResizeObserver(fitAll);
+        Object.values(stages).forEach((stage) => ro.observe(stage));
+      } else {
+        window.addEventListener("resize", fitAll);
+      }
+
+      return { el, render };
+    }
+
+    function openPresenter() {
+      const url = `${location.pathname}?presenter=1#${index + 1}`;
+      // A named target: pressing P again brings back the same presenter tab instead of opening another.
+      const win = window.open(url, `slides-host-presenter:${location.pathname}`);
+      win?.focus();
     }
 
     function buildPicker() {
@@ -132,18 +356,7 @@
         label.innerHTML = `<span>${n + 1}</span><span class="title"></span>`;
         label.querySelector(".title").textContent = slideTitle(slide);
 
-        const thumb = document.createElement("div");
-        thumb.className = "slides-host-thumb";
-        const frame = document.createElement("div");
-        frame.className = "slides-host-frame";
-        const scaleWrap = document.createElement("div");
-        scaleWrap.className = "slides-host-scale";
-        const clone = slide.cloneNode(true);
-        clone.classList.remove("slides-host-active", "active");
-        scaleWrap.appendChild(clone);
-        frame.appendChild(scaleWrap);
-        thumb.appendChild(frame);
-        item.append(label, thumb);
+        item.append(label, makeThumb(slide));
         item.addEventListener("click", () => {
           closePicker();
           show(n);
@@ -151,10 +364,11 @@
         pickerGrid.appendChild(item);
       });
       pickerBuilt = true;
-      syncThumbScales();
+      syncThumbScales(pickerGrid);
     }
 
-    function openPicker() {
+    function openPicker(opener) {
+      pickerOpener = opener || numBtn;
       picker.hidden = false;
       picker.classList.add("open");
       if (!pickerBuilt) buildPicker();
@@ -163,7 +377,7 @@
       });
       const current = pickerGrid.querySelector(".slides-host-picker-item.current");
       requestAnimationFrame(() => {
-        syncThumbScales();
+        syncThumbScales(pickerGrid);
         current?.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
       });
       pickerClose.focus();
@@ -172,12 +386,13 @@
     function closePicker() {
       picker.classList.remove("open");
       picker.hidden = true;
-      numBtn.focus();
+      pickerOpener?.focus();
     }
 
     nav.querySelector("[data-slides-prev]").addEventListener("click", () => show(index - 1));
     nav.querySelector("[data-slides-next]").addEventListener("click", () => show(index + 1));
-    numBtn.addEventListener("click", openPicker);
+    nav.querySelector("[data-slides-presenter]").addEventListener("click", openPresenter);
+    numBtn.addEventListener("click", () => openPicker(numBtn));
     pickerClose.addEventListener("click", closePicker);
     picker.addEventListener("click", (e) => {
       if (e.target === picker) closePicker();
@@ -222,6 +437,7 @@
           return;
         }
       }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (picker.classList.contains("open")) {
         if (e.key === "Escape") {
           e.preventDefault();
@@ -229,10 +445,10 @@
         }
         return;
       }
-      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown") {
+      if (e.key === "ArrowRight" || e.key === " " || e.key === "PageDown" || e.key === "ArrowDown") {
         e.preventDefault();
         show(index + 1);
-      } else if (e.key === "ArrowLeft" || e.key === "PageUp") {
+      } else if (e.key === "ArrowLeft" || e.key === "PageUp" || e.key === "ArrowUp") {
         e.preventDefault();
         show(index - 1);
       } else if (e.key === "Home") {
@@ -243,22 +459,30 @@
         show(slides.length - 1);
       } else if (e.key === "g" || e.key === "G") {
         e.preventDefault();
-        openPicker();
+        openPicker(document.activeElement instanceof HTMLElement ? document.activeElement : null);
+      } else if ((e.key === "p" || e.key === "P") && !presenter) {
+        e.preventDefault();
+        openPresenter();
       }
     });
 
     window.addEventListener("hashchange", () => {
       const n = parseHash();
-      if (n && n >= 1 && n <= slides.length) show(n - 1, false);
+      if (n && n >= 1 && n <= slides.length) show(n - 1, { hash: false });
     });
 
     window.addEventListener("resize", () => {
-      if (pickerBuilt) syncThumbScales();
+      if (pickerBuilt) syncThumbScales(pickerGrid);
     });
 
     const fromHash = parseHash();
-    if (fromHash && fromHash >= 1 && fromHash <= slides.length) show(fromHash - 1, false);
-    else show(0);
+    // A presenter tab starts quietly, then follows whichever slide the audience view is on.
+    const quiet = { hash: false, broadcast: !presenter };
+    if (fromHash && fromHash >= 1 && fromHash <= slides.length) show(fromHash - 1, quiet);
+    else show(0, { broadcast: !presenter });
+
+    // A new presenter view asks the open audience view which slide it's on.
+    if (presenter && channel) channel.postMessage({ type: "hello" });
   }
 
   if (document.readyState === "loading") {

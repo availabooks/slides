@@ -96,6 +96,21 @@ Same `Cookie` and `Origin` headers as upload.
 | 413 | Upload larger than ~10MB |
 | 503 | Sign-in is unavailable right now; try again |
 
+## Speaker notes, presenter view and the QR code
+
+Decks that use `#deck > .slide` (or `.deck > section`) get the host runtime. It adds:
+
+- **Speaker notes.** Put them inside the slide as `<aside class="notes">…</aside>` (HTML allowed), or as a `data-notes="…"` attribute on the slide. `.speaker-notes` and `[data-speaker-notes]` also work. Notes are never shown to the audience. Write notes whenever the user wants talking points.
+- **Presenter view.** Press `P` (or the **Presenter** button) to open a second tab with the current, next and previous slides, the notes, a timer and an "All slides" grid. Moving in either tab moves the other (same browser).
+- **Follow-along QR code** on the first slide, bottom right: "Follow along on your phone", linking to the deck. To turn it off, add `data-slides-qr="off"` to `<html>`.
+
+```html
+<section class="slide">
+  <h1>Why it matters</h1>
+  <aside class="notes"><p>Start with the customer story. Pause for questions.</p></aside>
+</section>
+```
+
 ## Deck viewing
 
 Published decks are public at `https://slides.availabooks.com/d/<id-or-slug>/`. No auth required to view.

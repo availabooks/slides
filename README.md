@@ -107,8 +107,9 @@ Slides' startup table should show `env.APP (availabooks-pro) … [connected]`. S
 To use the CLI against local dev, trust the mkcert CA in Node: `NODE_EXTRA_CA_CERTS="$(mkcert -CAROOT)/rootCA.pem" node skills/slides/slides.mjs login --host https://local.availabooks.com:2734`.
 
 The Worker handles:
-  - `GET /d/:id` and `GET /d/:id/*` — serve from R2 (never `_meta.json`), public. Custom slugs like `/d/welcome/` resolve via `slugs/<slug>`. HTML decks get a viewport tag if missing plus `/slides-host/` runtime (swipe, `#n` hashes, thumbnail picker) when the markup uses `.slide` / `#deck`.
+  - `GET /d/:id` and `GET /d/:id/*` — serve from R2 (never `_meta.json`), public. Custom slugs like `/d/welcome/` resolve via `slugs/<slug>`. HTML decks get a viewport tag if missing plus `/slides-host/` runtime (swipe, `#n` hashes, thumbnail picker, presenter view, follow-along QR code) when the markup uses `.slide` / `#deck`.
   - `GET /api/me` — `{ authenticated, canPublish, user, loginUrl, benefitsUrl, appOrigin }`
+  - `GET /api/qr/<name>.svg` — QR code for this host's `/d/<name>/` link (public; used on the first slide)
   - `POST /api/upload` — multipart (paste|files|zip), optional `slug`, ~10MB limit. Signed in.
   - `GET /api/decks` — list for the signed‑in account
   - `PATCH /api/decks/:id` `{ slug }` — owner only; set or clear a custom URL
@@ -154,3 +155,12 @@ Notes
 
 - Deck IDs are short URL‑safe strings. Owners can unpublish (delete) decks they own.
 - The Worker runs first and falls back to static assets; the SPA uses client‑side routing with single‑page‑application fallback for unknown paths.
+
+Presenter view and QR code
+--------------------------
+
+Both live in the deck runtime (`src/runtime/slides-host.js` + `.css`), so they work for every deck the runtime takes over (`#deck > .slide`, `.deck > section`, …; not Reveal.js or impress.js decks, which bring their own).
+
+- **Presenter view:** `P` or the **Presenter** button opens `/d/<name>/?presenter=1#n` in a second tab: current, next and previous slides, speaker notes, a timer and an "All slides" grid. The two tabs stay on the same slide over a `BroadcastChannel` named after the deck path, so it works in the same browser (e.g. presenter tab on the laptop screen, audience tab on the projector). A freshly opened presenter tab asks the audience tab where it is and follows it.
+- **Speaker notes:** `<aside class="notes">` (Reveal.js convention), `.speaker-notes`, `[data-speaker-notes]`, or `data-notes="…"` on the slide. They're always hidden on the audience view.
+- **QR code:** on the first slide only, bottom right, about an eighth of the screen, "Follow along on your phone". It encodes `<origin>/d/<name>/` (served as SVG by `/api/qr/<name>.svg`). Hidden on phone-width screens. Turn it off per deck with `<html data-slides-qr="off">`.
