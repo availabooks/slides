@@ -256,7 +256,11 @@
         '<header class="slides-host-pv-bar">' +
         '<h1 class="slides-host-pv-title"></h1>' +
         '<span class="slides-host-pv-count" aria-live="polite"></span>' +
-        '<button type="button" class="slides-host-pv-timer" title="Click to restart the timer">00:00</button>' +
+        '<span class="slides-host-pv-timer-group" role="group" aria-label="Timer">' +
+        '<span class="slides-host-pv-timer" role="timer" aria-label="Time elapsed">00:00</span>' +
+        '<button type="button" class="slides-host-pv-pause">Pause</button>' +
+        '<button type="button" class="slides-host-pv-reset">Reset</button>' +
+        "</span>" +
         '<button type="button" class="slides-host-pv-all" title="All slides (G)">All slides</button>' +
         '<button type="button" class="slides-host-pv-open" title="Open the audience view in another tab">Open slideshow</button>' +
         "</header>" +
@@ -337,18 +341,49 @@
         notesBody.scrollTop = 0;
       }
 
+      // The timer survives a refresh of this tab (sessionStorage is per tab, so a new presenter tab starts at 0).
+      // State: `base` ms counted before `since`; `since` is when it last started running, or null while paused.
       const timer = el.querySelector(".slides-host-pv-timer");
-      let started = Date.now();
+      const pauseBtn = el.querySelector(".slides-host-pv-pause");
+      const timerKey = `slides-host-timer:${location.pathname}`;
+      let clock = { base: 0, since: Date.now() };
+      try {
+        const saved = JSON.parse(sessionStorage.getItem(timerKey) || "null");
+        if (saved && typeof saved.base === "number" && (saved.since === null || typeof saved.since === "number")) {
+          clock = saved;
+        }
+      } catch {
+        // Storage blocked: the timer still works, it just starts over on refresh.
+      }
+      const saveClock = () => {
+        try {
+          sessionStorage.setItem(timerKey, JSON.stringify(clock));
+        } catch {}
+      };
+      const elapsed = () => clock.base + (clock.since === null ? 0 : Date.now() - clock.since);
       const tick = () => {
-        const s = Math.floor((Date.now() - started) / 1000);
+        const s = Math.max(0, Math.floor(elapsed() / 1000));
         const hh = Math.floor(s / 3600);
         const mm = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
         const ss = String(s % 60).padStart(2, "0");
         timer.textContent = hh ? `${hh}:${mm}:${ss}` : `${mm}:${ss}`;
+        const paused = clock.since === null;
+        timer.classList.toggle("is-paused", paused);
+        pauseBtn.textContent = paused ? "Resume" : "Pause";
+        pauseBtn.setAttribute("aria-pressed", String(paused));
       };
+      saveClock();
+      tick();
       setInterval(tick, 1000);
-      timer.addEventListener("click", () => {
-        started = Date.now();
+      pauseBtn.addEventListener("click", () => {
+        clock = clock.since === null ? { base: clock.base, since: Date.now() } : { base: elapsed(), since: null };
+        saveClock();
+        tick();
+      });
+      // Reset goes back to 00:00 and keeps the timer running or paused, as it was.
+      el.querySelector(".slides-host-pv-reset").addEventListener("click", () => {
+        clock = { base: 0, since: clock.since === null ? null : Date.now() };
+        saveClock();
         tick();
       });
 

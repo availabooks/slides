@@ -385,10 +385,23 @@ html.slides-host-presenter-mode .slides-host-root {
   cursor: pointer;
 }
 
+.slides-host-pv-timer-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
 .slides-host-pv-timer {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace !important;
+  display: inline-block;
+  min-width: 4.5rem;
+  text-align: center;
+  font: 600 1.05rem/1 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-variant-numeric: tabular-nums;
-  min-width: 5.5rem;
+}
+
+/* Paused: amber, so it's obvious it isn't counting. */
+.slides-host-pv-timer.is-paused {
+  color: #fbbf24;
 }
 
 .slides-host-pv-bar button:hover,
