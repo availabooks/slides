@@ -14,13 +14,17 @@ The skill folder is the whole package: markdown + a zero-dependency Node CLI.
 
 Load the skill whenever you need to host or share HTML/CSS/JS slides (Reveal.js, impress.js, or hand-written decks).
 
-Decks that use `#deck > .slide` (or `.deck > section`) automatically get mobile swipe, shareable `#n` links, a thumbnail jumper, a presenter view (opened from **Present** on My decks, not from the audience view) that shows speaker notes from `<aside class="notes">`, and a follow-along QR code on the first slide (`<html data-slides-qr="off">` turns it off). Reveal.js keeps its own `#/n` + overview. See the skill.
+Uploading again makes a new deck; to update one at its URL, use `upload deck.html --slug my-talk --replace` (the same slug without `--replace` fails with 409). `upload deck.html` also sends the local images/CSS/JS it links to by relative path; `upload ./folder/` sends a whole folder with `index.html`. Agents that can't open a browser: ask the user to run `slides login` then `slides session` on their own computer and pass the value as `SLIDES_SESSION`.
+
+Any HTML page is served as is. Decks that use `#deck > .slide` (or `.deck > section`) automatically get mobile swipe, shareable `#n` links, a thumbnail jumper, a presenter view (opened from **Present** on My decks, not from the audience view) that shows speaker notes from `<aside class="notes">`, and a follow-along QR code on the first slide (`<html data-slides-qr="off">` turns it off). Reveal.js keeps its own `#/n` + overview. See the skill.
 
     curl -fsSL -o slides.zip https://slides.availabooks.com/skills/slides.zip
     unzip slides.zip
     node slides/slides.mjs login
     # finish sign-in in the browser, then:
     node slides/slides.mjs upload deck.html --slug my-talk
+    # later, to update it at the same URL:
+    node slides/slides.mjs upload deck.html --slug my-talk --replace
 
 ## Quick start
 
