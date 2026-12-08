@@ -62,9 +62,9 @@ export async function renderPdf(data: ArrayBuffer, onProgress?: Progress): Promi
   let doc;
   try {
     doc = await task.promise;
-  } catch {
+  } catch (err) {
     await task.destroy();
-    throw new Error("That file couldn't be read as a PDF.");
+    throw new Error("That file couldn't be read as a PDF.", { cause: err });
   }
   try {
     if (doc.numPages > MAX_PAGES) throw new Error(`That PDF has ${doc.numPages} pages; the most a deck can have is ${MAX_PAGES}.`);

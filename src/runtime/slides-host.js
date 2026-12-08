@@ -193,7 +193,13 @@
     function updateHash(i) {
       const next = `#${i + 1}`;
       if (location.hash !== next) {
-        history.replaceState(null, "", `${location.pathname}${location.search}${next}`);
+        try {
+          history.replaceState(null, "", `${location.pathname}${location.search}${next}`);
+        } catch (err) {
+          // Safari throws after ~100 replaceState calls in a short window (holding an arrow key).
+          // Log it and skip this URL update; rethrowing would also skip syncing presenter view.
+          console.warn(`Slides: could not update the address to ${next}`, err);
+        }
       }
     }
 
@@ -352,13 +358,16 @@
         if (saved && typeof saved.base === "number" && (saved.since === null || typeof saved.since === "number")) {
           clock = saved;
         }
-      } catch {
-        // Storage blocked: the timer still works, it just starts over on refresh.
+      } catch (err) {
+        // Storage blocked or bad saved value: the timer still works, it just starts over on refresh.
+        console.warn("Slides: could not restore the presenter timer", err);
       }
       const saveClock = () => {
         try {
           sessionStorage.setItem(timerKey, JSON.stringify(clock));
-        } catch {}
+        } catch (err) {
+          console.warn("Slides: could not save the presenter timer", err);
+        }
       };
       const elapsed = () => clock.base + (clock.since === null ? 0 : Date.now() - clock.since);
       const tick = () => {

@@ -50,7 +50,8 @@ export default function App() {
       const data = (await res.json()) as Me;
       if (!res.ok && !('authenticated' in data)) throw new Error('me failed');
       setMe(data);
-    } catch {
+    } catch (err) {
+      console.error('Could not load /api/me; showing signed out', err);
       setMe({ authenticated: false, user: null });
     }
   };

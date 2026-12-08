@@ -166,7 +166,9 @@ async function loadSession() {
   }
   try {
     return parseStoredSession(await readFile(SESSION_PATH, "utf8"));
-  } catch {
+  } catch (err) {
+    // No session file just means not signed in; anything else is worth knowing about.
+    if (err?.code !== "ENOENT") console.error(`Could not read ${SESSION_PATH}: ${err?.message || err}`);
     return null;
   }
 }
@@ -181,16 +183,16 @@ async function saveSession(value) {
   });
   try {
     await chmod(SESSION_PATH, 0o600);
-  } catch {
-    /* ignore */
+  } catch (err) {
+    console.error(`Warning: could not make ${SESSION_PATH} private: ${err?.message || err}`);
   }
 }
 
 async function clearSession() {
   try {
     await unlink(SESSION_PATH);
-  } catch {
-    /* ignore */
+  } catch (err) {
+    if (err?.code !== "ENOENT") console.error(`Warning: could not remove ${SESSION_PATH}: ${err?.message || err}`);
   }
 }
 
@@ -277,7 +279,8 @@ async function browserLogin(base) {
         "<!doctype html><title>Signed in</title><p>Signed in to Availabooks Slides CLI. You can close this window.</p>",
       );
       resolveCallback({ code, state: returnedState });
-    } catch {
+    } catch (err) {
+      console.error(`Sign-in callback failed: ${err?.message || err}`);
       res.writeHead(500, { "content-type": "text/plain" });
       res.end("Callback error");
     }
@@ -500,8 +503,8 @@ async function collectPage(htmlPath) {
       let path = ref.split(/[?#]/)[0];
       try {
         path = decodeURI(path);
-      } catch {
-        /* keep as written */
+      } catch (err) {
+        warnings.push(`"${ref}" has a malformed %-escape (${err?.message || err}); looking for it as written.`);
       }
       if (!path) continue;
       if (path.startsWith("/")) {

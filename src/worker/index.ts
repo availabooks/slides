@@ -168,7 +168,8 @@ async function googleSlidesExport(id: string, format: 'pdf' | 'pptx'): Promise<R
   let res: Response;
   try {
     res = await fetch(`https://docs.google.com/presentation/d/${id}/export/${format}`, { redirect: 'follow' });
-  } catch {
+  } catch (err) {
+    console.error(`Google Slides export (${format}) failed for ${id}`, err);
     return json({ error: "Couldn't reach Google Slides. Try again in a moment." }, 502);
   }
   const type = (res.headers.get('content-type') || '').toLowerCase();
@@ -395,7 +396,8 @@ async function handleUpload(request: Request, env: Env, account: Account): Promi
     let files: Record<string, Uint8Array>;
     try {
       files = unzipSync(zipBytes);
-    } catch {
+    } catch (err) {
+      console.warn('Upload: invalid zip', err);
       return json({ error: 'Invalid zip' }, 400);
     }
     const rels: string[] = [];
@@ -663,7 +665,8 @@ async function readDeckMeta(env: Env, deckId: string): Promise<DeckMeta | null> 
       slug: parsed.slug ?? null,
       layout: parsed.layout === 'fixed' ? 'fixed' : null
     };
-  } catch {
+  } catch (err) {
+    console.error(`Deck ${deckId}: unreadable _meta.json`, err);
     return null;
   }
 }
