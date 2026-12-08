@@ -46,7 +46,8 @@ export async function checkAccount(request: Request, env: AuthEnv): Promise<Auth
     response = await env.APP.fetch(
       new Request(`${env.APP_ORIGIN}/api/auth/me/permissions`, { headers: { cookie, accept: 'application/json' } })
     );
-  } catch {
+  } catch (err) {
+    console.error('Account check: could not reach the app', err);
     return { ok: false, reason: 'unavailable' };
   }
   // 401: no valid session. 403: an LMS (Voshi) session, which isn't an Availabooks account.
@@ -84,7 +85,8 @@ export async function signOut(request: Request, env: AuthEnv): Promise<string[]>
       })
     );
     return refreshedSessionCookies(response);
-  } catch {
+  } catch (err) {
+    console.error('Session refresh: could not reach the app', err);
     return [];
   }
 }
