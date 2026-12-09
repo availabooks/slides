@@ -14,6 +14,9 @@
   const DECLARED_ASPECT = parseFloat(document.documentElement.getAttribute("data-slides-aspect") || "");
   const FIXED_VIEW =
     DECLARED_ASPECT > 0.3 && DECLARED_ASPECT < 4 ? { w: 1280, h: Math.round(1280 / DECLARED_ASPECT) } : null;
+  // The slide picker's thumbnails are quick copies of each slide, laid out as a standard 16:9 slide on every
+  // screen (phones included), then scaled down. Only presenter view's three previews are live iframes.
+  const SNAPSHOT = FIXED_VIEW || { w: 1280, h: 720 };
   /** Speaker notes inside a slide. Hidden on the audience view; shown in presenter view. */
   const NOTES_SELECTOR = "aside.notes, .speaker-notes, [data-speaker-notes]";
   const PRESENTER = new URLSearchParams(location.search).has("presenter");
@@ -77,15 +80,10 @@
   /** Called after the view size changes (presenter view re-fits its preview boxes to the new shape). */
   let onViewChange = null;
 
-  function applyViewRatio() {
-    document.documentElement.style.setProperty("--slides-host-preview-ratio", `${view.w} / ${view.h}`);
-  }
-
   /** Lays previews out at a new audience window size. */
   function setView(w, h) {
     if (FIXED_VIEW || !(w > 0 && h > 0) || (w === view.w && h === view.h)) return;
     view = { w: Math.round(w), h: Math.round(h) };
-    applyViewRatio();
     thumbs.forEach((t) => {
       t.frame.style.width = `${view.w}px`;
       t.frame.style.height = `${view.h}px`;
@@ -95,11 +93,10 @@
   }
 
   /**
-   * A preview of one slide: the deck in a non-interactive iframe. `lazy`: load only once it's on screen (the
-   * picker has one per slide). Call `setSlide(n)`; later calls only change the iframe's #n, which the preview
-   * page follows without reloading.
+   * A live preview of one slide for presenter view: the deck in a non-interactive iframe. Call `setSlide(n)`;
+   * later calls only change the iframe's #n, which the preview page follows without reloading.
    */
-  function makeThumb({ lazy }) {
+  function makeThumb() {
     const el = document.createElement("div");
     el.className = "slides-host-thumb";
     const frame = document.createElement("iframe");
@@ -107,7 +104,6 @@
     frame.setAttribute("aria-hidden", "true");
     frame.tabIndex = -1;
     frame.title = "Slide preview";
-    if (lazy) frame.loading = "lazy";
     frame.style.width = `${view.w}px`;
     frame.style.height = `${view.h}px`;
     el.appendChild(frame);
@@ -131,6 +127,72 @@
       if (!width) return; // not on screen yet; scaled again when it is
       const height = t.el.clientHeight || (width * view.h) / view.w;
       t.frame.style.transform = `scale(${Math.min(width / view.w, height / view.h)})`;
+    });
+  }
+
+  /** Text settings a slide inherits from the deck around it; a copy placed elsewhere must carry them along. */
+  const INHERITED = [
+    "color", "fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "wordSpacing",
+    "textAlign", "textTransform", "textIndent", "whiteSpace", "direction",
+  ];
+
+  /** A picker thumbnail: a scaled, non-interactive copy of `slide` at the SNAPSHOT size. */
+  function makeSnapshot(slide) {
+    const thumb = document.createElement("div");
+    thumb.className = "slides-host-thumb";
+    const frame = document.createElement("div");
+    frame.className = "slides-host-frame";
+    const scaleWrap = document.createElement("div");
+    scaleWrap.className = "slides-host-scale";
+    const around = getComputedStyle(slide.parentElement || document.body);
+    INHERITED.forEach((prop) => {
+      scaleWrap.style[prop] = around[prop];
+    });
+    Object.assign(scaleWrap.style, deckBackdrop(slide));
+    const clone = slide.cloneNode(true);
+    clone.classList.remove("slides-host-active", "active");
+    clone.setAttribute("aria-hidden", "true");
+    clone.setAttribute("inert", "");
+    clone.querySelectorAll("video, audio").forEach((media) => {
+      media.muted = true;
+      media.autoplay = false;
+    });
+    scaleWrap.appendChild(clone);
+    frame.appendChild(scaleWrap);
+    thumb.appendChild(frame);
+    return thumb;
+  }
+
+  /**
+   * What shows behind a slide in the deck: the first real background on its way up to <html> (the deck
+   * container, <body> or <html>; a color, gradient or image), else the page's white. Transparent slides show
+   * this, so their copies must too, or a dark deck's thumbnails come out light.
+   */
+  function deckBackdrop(slide) {
+    for (let el = slide.parentElement; el; el = el.parentElement) {
+      const cs = getComputedStyle(el);
+      const hasColor = cs.backgroundColor !== "transparent" && !/rgba\([^)]*,\s*0\)$/.test(cs.backgroundColor);
+      if (hasColor || cs.backgroundImage !== "none") {
+        return {
+          backgroundColor: cs.backgroundColor,
+          backgroundImage: cs.backgroundImage,
+          backgroundSize: cs.backgroundSize,
+          backgroundPosition: cs.backgroundPosition,
+          backgroundRepeat: cs.backgroundRepeat,
+        };
+      }
+    }
+    return { backgroundColor: "#ffffff" };
+  }
+
+  function scaleSnapshots(scope) {
+    scope.querySelectorAll(".slides-host-thumb").forEach((thumb) => {
+      const scaleWrap = thumb.querySelector(".slides-host-scale");
+      if (!scaleWrap) return;
+      const width = thumb.clientWidth;
+      if (!width) return; // not on screen yet; scaled again when the picker opens
+      const height = thumb.clientHeight || (width * SNAPSHOT.h) / SNAPSHOT.w;
+      scaleWrap.style.transform = `scale(${Math.min(width / SNAPSHOT.w, height / SNAPSHOT.h)})`;
     });
   }
 
@@ -165,7 +227,9 @@
       bootPreview(slides);
       return;
     }
-    applyViewRatio();
+    document.documentElement.style.setProperty("--slides-host-snapshot-w", `${SNAPSHOT.w}px`);
+    document.documentElement.style.setProperty("--slides-host-snapshot-h", `${SNAPSHOT.h}px`);
+    document.documentElement.style.setProperty("--slides-host-snapshot-ratio", `${SNAPSHOT.w} / ${SNAPSHOT.h}`);
     if (PRESENTER) document.documentElement.classList.add("slides-host-presenter-mode");
 
     // Presenter view and the audience view (same deck, same browser) keep each other on the same slide.
@@ -337,7 +401,7 @@
         const label = document.createElement("span");
         label.className = "slides-host-pv-label";
         label.textContent = stage.dataset.label;
-        const thumb = makeThumb({ lazy: false });
+        const thumb = makeThumb();
         const empty = document.createElement("span");
         empty.className = "slides-host-pv-empty";
         box.append(label, thumb.el, empty);
@@ -479,9 +543,7 @@
         label.innerHTML = `<span>${n + 1}</span><span class="title"></span>`;
         label.querySelector(".title").textContent = slideTitle(slide);
 
-        const thumb = makeThumb({ lazy: true });
-        thumb.setSlide(n);
-        item.append(label, thumb.el);
+        item.append(label, makeSnapshot(slide));
         item.addEventListener("click", () => {
           closePicker();
           show(n);
@@ -501,7 +563,7 @@
       });
       const current = pickerGrid.querySelector(".slides-host-picker-item.current");
       requestAnimationFrame(() => {
-        scaleThumbs(thumbs);
+        scaleSnapshots(pickerGrid);
         current?.scrollIntoView({ block: "nearest", behavior: reduceMotion ? "auto" : "smooth" });
       });
       pickerClose.focus();
@@ -592,14 +654,12 @@
     });
 
     window.addEventListener("resize", () => {
+      if (pickerBuilt) scaleSnapshots(pickerGrid);
       if (presenter) {
         // Presenter view keeps the audience window's size; only the boxes around the previews change.
         presenter.fitAll();
-        scaleThumbs(thumbs);
         return;
       }
-      setView(innerWidth, innerHeight);
-      scaleThumbs(thumbs);
       if (channel) channel.postMessage(audienceState());
     });
 
