@@ -235,32 +235,15 @@ html.slides-host-on .slides-host-root > [data-slides-host-slide].slides-host-act
   pointer-events: none;
 }
 
-.slides-host-frame {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-
-.slides-host-scale {
+/* The deck itself, laid out at the audience window's size and scaled down by the runtime. */
+.slides-host-preview {
   position: absolute;
   top: 0;
   left: 0;
-  width: 1280px;
-  height: var(--slides-host-preview-h, 800px);
+  border: 0;
   transform-origin: top left;
   pointer-events: none;
-}
-
-.slides-host-scale [data-slides-host-slide] {
-  display: flex !important;
-  flex-direction: column;
-  position: relative !important;
-  inset: auto !important;
-  width: 1280px !important;
-  height: var(--slides-host-preview-h, 800px) !important;
-  overflow: hidden !important;
-  transform: none !important;
-  animation: none !important;
+  background: transparent;
 }
 
 /* Speaker notes: never on the audience view (or in previews); presenter view shows them in its own panel. */
@@ -272,8 +255,7 @@ aside.notes,
 
 /* Imported decks (PowerPoint, Google Slides): each slide is a picture with a fixed shape. Keep that shape on
    every screen, phones included, letterboxed on dark bars, instead of reflowing like a deck made for the web. */
-html[data-slides-fit="fixed"].slides-host-on .slides-host-root > [data-slides-host-slide].slides-host-active,
-html[data-slides-fit="fixed"] .slides-host-scale [data-slides-host-slide] {
+html[data-slides-fit="fixed"].slides-host-on .slides-host-root > [data-slides-host-slide].slides-host-active {
   align-items: center !important;
   justify-content: center !important;
   overflow: hidden !important;
